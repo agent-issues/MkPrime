@@ -32,3 +32,5 @@
 ^research-mcmc-optimizations\.md$
 ^extensions$
 ^\.gitmodules$
+^\.entropy$
+^[^/]+\.project$
