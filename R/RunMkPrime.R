@@ -3184,8 +3184,10 @@ RunMkPrime <- function(data, tree = NULL,
     scalarsFarOff <- !is.null(mcmc$minEss) && isTRUE(minEss < 0.5 * essTarget)
     scalarsConverged <-
       (is.null(mcmc$minEss)  || isTRUE(minEss >= essTarget)) &&
-      (is.null(mcmc$maxRhat) || (nRuns >= 2L &&
-                                  isTRUE(maxRhat <= mcmc$maxRhat)))
+      # A parallel worker holds one run, so it cannot compute R-hat; the
+      # parent checks it (#504). `maxRhat` still stops the worker's own rule.
+      (is.null(mcmc$maxRhat) || essRuns > 1L ||
+         (nRuns >= 2L && isTRUE(maxRhat <= mcmc$maxRhat)))
 
     treeEssPrecision <- if (scalarsFarOff) "skip"
                         else if (scalarsConverged) "fine"
