@@ -50,14 +50,16 @@
 #'   - `minEss`: Scalar minimum ESS across **scalar** parameters.
 #'     Individual kPrime values are discrete nuisance parameters that are
 #'     marginalized over, so they are excluded from the summary minimum
-#'     to avoid blocking convergence (see M-098).
+#'     to avoid blocking convergence (see M-098), as are parameters no move
+#'     updates. `NA` if any other parameter is constant.
 #'   - `rhat`: Named numeric vector of R-hat values per parameter
 #'     (only if `nRuns >= 2`; `NULL` otherwise).
 #'   - `maxRhat`: Scalar maximum R-hat across scalar parameters (or `NA`
 #'     if single run). kPrime excluded for the same reason as `minEss`.
 #'   - `treeEss`: Named numeric vector with `frechetCorrelationESS` and
 #'     `medianPseudoESS` (or `NULL` if not computed).
-#'     `frechetCorrelationESS` is `NA` unless `frechetESS = TRUE`.
+#'     `frechetCorrelationESS` is `NA` unless `frechetESS = TRUE`; both are
+#'     `NA` if any run sampled a single topology.
 #' @family diagnostics and model comparison
 #' @export
 ConvergenceDiagnostics <- function(posterior, trees = FALSE,
@@ -98,12 +100,12 @@ ConvergenceDiagnostics <- function(posterior, trees = FALSE,
   minEss <- .MinOrNA(ess[isConvParam], dropNA = FALSE)
 
   # A constant column is the signature of a stuck chain. Saying so is worth
-  # more than the NA it now reports, because the NA is easy to read as
-  # "diagnostic unavailable" rather than "the sampler did not move".
+  # more than an NA, which is easy to read as "diagnostic unavailable" rather
+  # than "the sampler did not move".
   if (is.na(minEss)) {
-    stuck <- names(ess)[isConvParam & is.na(ess)]
+    stuck <- names(ess)[isConvParam & !is.finite(ess)]
     cli::cli_warn(c(
-      "Convergence cannot be assessed: {.field {stuck}} {?is/are} constant
+      "Convergence cannot be assessed: {.field {stuck}} {?has/have} no ESS
        over the retained samples.",
       i = "This is the signature of a stuck chain, not of convergence."
     ))
@@ -899,7 +901,8 @@ print.MkpDiagnostics <- function(x, ...) {
   } else {
     list(pb$trees)
   }
-  perRunTrees <- Filter(function(x) length(x) >= 5L, perRunTrees)
+  runIdx <- which(lengths(perRunTrees) >= 5L)
+  perRunTrees <- perRunTrees[runIdx]
   if (length(perRunTrees) == 0L) return(NULL)
 
   # Subsample each run to at most 1000 trees
@@ -928,12 +931,17 @@ print.MkpDiagnostics <- function(x, ...) {
               frechet = frechet)
     })
     essMat <- do.call(rbind, chainRows)
-    # A run on one topology has no pseudo-ESS, and must not leave the minimum
-    # to the runs that moved.
-    stuck <- which(is.na(essMat[, "medianPseudoESS"]))
-    if (length(stuck) > 0L) {
+    # A run without a pseudo-ESS must not leave the minimum to the runs that
+    # moved. Runs that all settled on one shared topology agree (#195).
+    stuck <- runIdx[is.na(essMat[, "medianPseudoESS"])]
+    firstTrees <- structure(lapply(perRunTrees, `[[`, 1L), class = "multiPhylo")
+    agree <- length(perRunTrees) > 1L && length(stuck) == length(runIdx) &&
+      all(TreeDist::RobinsonFoulds(firstTrees[[1]], firstTrees) == 0)
+    if (length(stuck) > 0L && !agree) {
+      # Character, so that cli pluralises on the count of runs, not a value.
+      stuckRuns <- as.character(stuck)
       cli::cli_warn(c(
-        "Tree ESS cannot be assessed: run{?s} {stuck} {?has/have} no
+        "Tree ESS cannot be assessed: run{?s} {stuckRuns} {?has/have} no
          pseudo-ESS, having sampled a single topology or too few trees.",
         i = "One run cannot tell a stuck chain from a posterior concentrated
              on one topology."

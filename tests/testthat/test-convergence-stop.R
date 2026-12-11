@@ -90,14 +90,20 @@ test_that("serial runs reach the cross-run check with their tree ESS (#505)", {
 test_that("the serial cross-run phase does not stop short of minTreeEss (#505)", {
   skip_if_not_installed("TreeDist")
   realRun <- .RunMkPrimeSingleRun
+  realTreesMet <- .CrossRunTreesMet
+  treeChecks <- 0L
   # The first pass stops each run early, as a run that converges does, so the
   # cross-run phase extends them.
   local_mocked_bindings(
     .RunMkPrimeSingleRun = function(mkd, model, mcmc, ...) {
       if (is.null(mcmc$maxRhat) && !is.null(mcmc$minEss)) {
-        mcmc$nIter <- 1000L
+        mcmc$nIter <- 500L
       }
       realRun(mkd, model, mcmc, ...)
+    },
+    .CrossRunTreesMet = function(...) {
+      treeChecks <<- treeChecks + 1L
+      realTreesMet(...)
     }
   )
   set.seed(5050)
@@ -107,11 +113,13 @@ test_that("the serial cross-run phase does not stop short of minTreeEss (#505)",
   setTimeLimit(elapsed = 120, transient = TRUE)
   on.exit(setTimeLimit(elapsed = Inf, transient = TRUE), add = TRUE)
   res <- allow_warning(RunMkPrime(MatrixToPhyDat(mat),
-    mcmc = MkPrimeMCMC(nRuns = 2L, nCore = 1L, nIter = 3000L, thin = 5L,
+    mcmc = MkPrimeMCMC(nRuns = 2L, nCore = 1L, nIter = 2000L, thin = 5L,
                        maxWarmup = 200L, minWarmup = 200L, autoTune = FALSE,
-                       checkEvery = 200L, minEss = 5, maxRhat = 5,
+                       checkEvery = 200L, minEss = 2, maxRhat = 10,
                        minTreeEss = 5000, maxTime = 60)),
     "maxWarmup|single topology|can never be met")
+  # The scalars passed, so only minTreeEss held the job back.
+  expect_gt(treeChecks, 0L)
   expect_identical(res$stop_reason, "max_iter")
 })
 
@@ -155,8 +163,11 @@ test_that("post-hoc tree ESS does not hide a run stuck on one topology (#506)", 
   posterior$per_run[[1]]$trees <- structure(moving, class = "multiPhylo")
   posterior$per_run[[2]]$trees <- structure(stuck, class = "multiPhylo")
   expect_warning(diag <- ConvergenceDiagnostics(posterior, trees = TRUE),
-                 "single topology")
+                 "run 2 has no pseudo-ESS.+single topology")
   expect_true(is.na(diag$treeEss[["medianPseudoESS"]]))
+  # Runs that settled on one shared topology agree.
+  posterior$per_run[[1]]$trees <- posterior$per_run[[2]]$trees
+  expect_no_warning(diag <- ConvergenceDiagnostics(posterior, trees = TRUE))
 })
 
 test_that("parallel freshness is counted in iterations, not rows (#506)", {
@@ -195,7 +206,9 @@ test_that("a run carries its sampling time for the ETA (#506)", {
                        checkpointFile = file.path(dir, "job.ckp"))),
     "maxWarmup|can never be met")
   ckp <- readRDS(file.path(dir, "job.ckp"))
-  expect_gt(ckp$runs[[1]]$sampleSec, 0)
+  expect_gt(ckp$runs[[1]]$sample_sec, 0)
+  expect_identical(ckp$runs[[1]]$streak_criteria,
+                   .StreakCriteria(list(minEss = 1e5)))
 })
 
 test_that("criteria that finite nIter cannot reach warn (#506)", {
@@ -206,10 +219,13 @@ test_that("criteria that finite nIter cannot reach warn (#506)", {
                  "minTreeEss")
   expect_no_warning(.WarnUnreachableCriteria(c(mcmc, minEss = 50)))
   expect_no_warning(.WarnUnreachableCriteria(c(mcmc, minTreeEss = 50)))
-  # Pooled across runs, as the cross-run check judges minEss.
+  # A parallel parent pools minEss across runs; serial runs meet it alone.
   expect_no_warning(.WarnUnreachableCriteria(
-    modifyList(c(mcmc, minEss = 200), list(maxRhat = 1.1))
+    modifyList(c(mcmc, minEss = 200), list(nCore = 2L))
   ))
+  expect_warning(.WarnUnreachableCriteria(
+    modifyList(c(mcmc, minEss = 200), list(maxRhat = 1.1))
+  ), "minEss")
   expect_no_warning(.WarnUnreachableCriteria(
     modifyList(c(mcmc, minEss = 5000), list(nIter = Inf))
   ))
