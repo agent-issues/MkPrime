@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # T-EG-C — Honest SBC for empirical_geometric under Model A (unconditional).
 #
-# Companion to T0-T4-honest-sbc.R (geometric arm).  Validates the EG arm's
+# Companion to the geometric-arm SBC in dev/red-team/heavy-tests/sbc.R.  Validates the EG arm's
 # sampler+prior+likelihood pipeline under Model A, which has a coherent
 # forward-generative joint (no per-character Z_i(p) subtraction).  Model A
 # is the only k' prior since 186f5a9 retired `priorVariant`.
@@ -23,7 +23,11 @@
 # Rank statistics: kTrue_i (per-char, randomised ties), p (continuous),
 # tree_length (continuous), rate_log_sd (continuous).
 #
-# Pass: AD p > 0.4 on p and tree_length at N_SIM = 200.  rate_log_sd is
+# Pass: AD p > 0.4 on p and tree_length at N_SIM = 200 (a calibrated sampler
+# still reads MARGINAL ~40% of the time per parameter, so MARGINAL is not a
+# failure).  Exit status: 0 PASS/MARGINAL, 1 FAIL (AD p <= 0.01 or NA on p or
+# tree_length, or too few sims), 2 INCONCLUSIVE (> 10% of good chains cut by
+# maxTime: the exclusion is not random, so no PASS is claimed).  rate_log_sd is
 # prior-only (nCat = 1, so it never enters the likelihood): its rank checks
 # only that its moves sample the Gamma prior.  The kPrime_pooled rank suffers the same Talts boundary artefact
 # as the geometric arm (kObs is at the support floor for many chars);
@@ -45,12 +49,19 @@ source("dev/red-team/heavy-tests/kprime-viability/T-EG-C-forward.R")
 OUT_DIR <- "dev/red-team/heavy-tests/kprime-viability"
 CONFIG_DIR <- file.path(OUT_DIR, "T-EG-C")
 dir.create(CONFIG_DIR, recursive = TRUE, showWarnings = FALSE)
-# An aborted run must not leave an earlier verdict beside its sims.rds.
-unlink(file.path(CONFIG_DIR, "verdict.txt"))
-gitSha <- tryCatch(
-  system2("git", c("rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE),
-  error = function(e) "unknown", warning = function(w) "unknown"
-)
+# An aborted run must not leave an earlier verdict, ranks or plot beside its sims.rds.
+unlink(file.path(CONFIG_DIR, c("verdict.txt", "ranks.rds", "rank-histograms.png")))
+# A `git archive` tree has no .git: take the SHA from MKP_SCRIPT_SHA or a `.sha`
+# file at the source root (written at extract time), else from git, else unknown.
+gitSha <- local({
+  env <- Sys.getenv("MKP_SCRIPT_SHA", "")
+  if (nzchar(env)) return(env)
+  if (file.exists(".sha")) return(trimws(readLines(".sha", n = 1L, warn = FALSE)))
+  tryCatch(
+    system2("git", c("rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE),
+    error = function(e) "unknown", warning = function(w) "unknown"
+  )
+})
 runId <- Sys.getenv("SLURM_JOB_ID", "local")
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -66,8 +77,8 @@ if (mode == "quick") {
   N_WARM    <- 500L
   maxTimeSim <- 120
 } else {
-  # Matches geometric Model A worktree run (STATUS.md lines 77-80): N_ITER
-  # = 12000 was the configuration at which tree_length AD p reached 0.47.
+  # Same MCMC budget as the geometric Model A run recorded in dev/STATUS.md
+  # (find it there by name; the line numbers and p-values drift).
   N_SIM     <- 200L
   N_TIP     <- 8L
   N_CHAR    <- 30L
@@ -116,6 +127,9 @@ EMP <- MkPrime::empiricalNObs
     sim_mat[, j] <- ch$states
     kObs[j] <- attr(ch$states, "kObs")
   }
+  # TreeTools' MatrixToPhyDat reads an integer 10 as missing data, silently
+  # (kObs undercounted); states must stay below 10.
+  stopifnot(max(sim_mat, na.rm = TRUE) < 10L)
   pd  <- TreeTools::MatrixToPhyDat(sim_mat)
   mkd <- MkPrimeData(pd)
 
@@ -152,6 +166,9 @@ EMP <- MkPrime::empiricalNObs
   }
 
   kp_cols <- grep("^kPrime_", colnames(samples))
+  if (length(kp_cols) != N_CHAR) {
+    return(list(skipped = TRUE, reason = "kPrime_columns"))
+  }
   rk <- list()
   rk$tree_length <- .rankPlain(tl_true,        samples[, "tree_length"])
   rk$rate_log_sd <- .rankPlain(rateLogSd_true, samples[, "rate_log_sd"])
@@ -190,6 +207,7 @@ cat(sprintf("\n[T-EG-C] Good sims: %d / %d\n", sum(good), N_SIM))
 
 if (sum(good) < 20L) {
   cat("[T-EG-C] Too few good sims; aborting AD analysis.\n")
+  writeLines("FAIL: too few good sims", file.path(CONFIG_DIR, "verdict.txt"))
   quit(status = 1L)
 }
 goods <- sims[good]
@@ -202,6 +220,7 @@ goods <- goods[chainLen == fullLen]
 L_used <- fullLen
 if (length(goods) < 20L) {
   cat("[T-EG-C] Too few full-length chains; aborting AD analysis.\n")
+  writeLines("FAIL: too few full-length chains", file.path(CONFIG_DIR, "verdict.txt"))
   quit(status = 1L)
 }
 
@@ -235,6 +254,19 @@ for (nm in names(ad)) {
               else "FAIL"))
 }
 
+nTrunc <- length(truncatedP)
+gateP  <- c(ad$p, ad$tree_length)
+overall <- if (anyNA(gateP) || any(gateP <= 0.01)) {
+  "FAIL"
+} else if (nTrunc > 0.1 * sum(good)) {
+  "INCONCLUSIVE"
+} else if (all(gateP > 0.4)) {
+  "PASS"
+} else {
+  "MARGINAL"
+}
+cat(sprintf("[T-EG-C] verdict: %s\n", overall))
+
 saveRDS(list(ranks = list(tree_length = tl_ranks, rate_log_sd = rls_ranks,
                           p = p_ranks, kPrime_pooled = kp_ranks),
              L = L_used, ad = ad),
@@ -258,6 +290,7 @@ dev.off()
 sink(file.path(CONFIG_DIR, "verdict.txt"))
 cat(sprintf("Config:        T-EG-C — empirical_geometric Model A SBC\n"))
 cat(sprintf("Commit:        %s  run_id: %s\n", gitSha, runId))
+cat(sprintf("Verdict:       %s\n", overall))
 cat(sprintf("Mode:          %s\n", mode))
 cat(sprintf("N_SIM:         %d (good = %d)\n", N_SIM, sum(good)))
 cat(sprintf(
@@ -290,3 +323,4 @@ cat("prior-only under nCat = 1: its rank checks only its moves.\n")
 sink()
 
 cat(sprintf("\n[T-EG-C] artefacts in %s\n", CONFIG_DIR))
+quit(status = switch(overall, FAIL = 1L, INCONCLUSIVE = 2L, 0L))

@@ -4,13 +4,21 @@ Audited 2026-09-18 against the open correctness issues on `agent-issues/MkPrime`
 
 ## Produced by a sampler that was not pi-invariant (issue #19)
 
-Driver: `data-raw/hamilton/run_one.R`, which calls `MkPrimeMCMC()` (line 164) with **no
+Driver: `data-raw/hamilton/run_one.R`, which calls `MkPrimeMCMC()` (`run_one.R:362` when audited; the line drifts) with **no
 `fixTopology`** and **no `gibbsSpr` override** — free topology with `gibbsSpr = TRUE`, the
 configuration issue #19 covers. `gibbs_spr` committed a deterministic `0.5 * lReg` split
 with no MH step, so the chain did not target the posterior. Fixed by PR #30.
 
 Distorted: adjacent edge-length fractions at regraft sites (pulled toward equality) and the
 topology posterior. `tree_length` second-order only. Magnitude unquantified.
+
+## Likelihood version, and which script ran
+
+57628cf (joint ascertainment, `likelihoodVersion` 2) changed the likelihood the same
+driver fits; results from before it are not comparable, and `.CheckLikelihoodVersion`
+refuses a resume across it. Since #500 the arrays run `${SRC}/data-raw/hamilton/run_one.R`
+and each result records `script_sha` (from `${SRC}/.sha`, written at extract time) beside
+`build_sha`; earlier results ran an out-of-tree copy and record neither.
 
 ## NOT affected by issues #25 / #26
 

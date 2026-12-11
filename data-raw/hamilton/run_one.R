@@ -27,6 +27,20 @@ options(warn = 1L)  # print warnings as they happen; avoids spurious parser-erro
 }
 .BUILD_SHA <- .BuildSha()
 
+# The commit of this script itself, which is not the package's. The slurm
+# scripts run ${SRC}/data-raw/hamilton/run_one.R; the extract step writes
+# ${SRC}/.sha (`git rev-parse HEAD`), because a `git archive` tree has no .git.
+.ScriptSha <- function(script = sub("^--file=", "", grep("^--file=",
+                         commandArgs(), value = TRUE)[1L])) {
+  env <- Sys.getenv("MKP_SCRIPT_SHA", "")
+  if (nzchar(env)) return(env)
+  if (is.na(script)) return(NA_character_)
+  root <- dirname(dirname(dirname(normalizePath(script, mustWork = FALSE))))
+  f <- file.path(root, ".sha")
+  if (file.exists(f)) trimws(readLines(f, n = 1L, warn = FALSE)) else NA_character_
+}
+.scriptSha <- .ScriptSha()
+
 args      <- commandArgs(trailingOnly = TRUE)
 tree_idx  <- as.integer(args[1])
 rep_idx   <- as.integer(args[2])
@@ -37,7 +51,8 @@ out_dir   <- args[4]
             "mkp", "mkp_eg", "mkp_geo", "mkp_highk", "mkp_logs")
 arm       <- match.arg(args[5], .ARMS)
 
-cat(sprintf("tree=%d rep=%d arm=%s\n", tree_idx, rep_idx, arm))
+cat(sprintf("tree=%d rep=%d arm=%s script_sha=%s build_sha=%s\n",
+            tree_idx, rep_idx, arm, .scriptSha, .BUILD_SHA))
 tag <- sprintf("t%02d_r%02d", tree_idx, rep_idx)
 
 # ---- Output directories -----------------------------------------------------
@@ -273,6 +288,7 @@ if (.cur_job != .prev_job) {
 .SaveResult <- function(partial) {
   partial$char_idx  <- var_char_idx
   partial$build_sha <- .BUILD_SHA
+  partial$script_sha <- .scriptSha
   partial$tree_length_prior <- .PIN
   saveRDS(partial, file.path(out_dir, sprintf("%s_%s.rds", arm, tag)))
 }
@@ -326,7 +342,6 @@ var_char_idx <- .VariableCharIdx(
 
 # ---- Starting tree: NJ ------------------------------------------------------
 start_tree <- NJTree(pd, edgeLengths = TRUE)
-.PIN <- .PinnedTreeLengthPrior(pd, start_tree)
 
 # The tree-length prior every arm fits, pinned to what `.FinalizeModel` derived
 # before 3c091f9 (2026-09-29): expSteps = max(1, total Fitch score of the
@@ -346,6 +361,16 @@ start_tree <- NJTree(pd, edgeLengths = TRUE)
 .PinnedModel <- function(...) {
   do.call(MkPrimeModel,
           utils::modifyList(c(list(coding = "variable"), .PIN), list(...)))
+}
+
+# Must follow the definitions above: they are top-level, so nothing hoists them.
+.PIN <- .PinnedTreeLengthPrior(pd, start_tree)
+
+# Test hook: lets test_run_one_helpers.R run the script's top level, so that
+# definition order is exercised, without starting an MCMC (#499).
+if (identical(Sys.getenv("MKP_RUN_ONE_STOP_AFTER_PIN"), "1")) {
+  cat(sprintf("PIN expSteps=%s script_sha=%s\n", .PIN$expSteps, .scriptSha))
+  quit(save = "no", status = 0L)
 }
 
 # ---- MCMC config ------------------------------------------------------------
@@ -543,7 +568,7 @@ if (arm == "mk") {
 
 } else if (arm == "mkp_geo") {
   # Mk' with plain geometric prior on k' (EG-001 pilot arm).
-  # Uses kPrimePrior = "geometric": k'_i ~ Geometric(p) shifted by kObs_i.
+  # Uses kPrimePrior = "geometric": k'_i ~ 2 + Geometric(p), pre-data (Model A: kObs is not in the prior).
   # This removes the EG suspect normaliser (EG-001 HIGH) to test whether the
   # u_post≈1 anchor is caused by the missing per-character truncation
   # normaliser in the empirical_geometric prior.
@@ -703,7 +728,7 @@ if (arm == "mk") {
   .SaveResult(partial)
 } else if (arm == "mkp_highk") {
   # Mk' with geometric prior on k' but a STRONG high-k Beta(1, 20) hyperprior
-  # on p: E[p] = 1/21 ≈ 0.048, so E[k'] ≈ kObs + 21. Tests whether Mk' can
+  # on p: E[p] = 1/21 ≈ 0.048, so E[k'] ≈ 2 + 20 (Model A: unconditional on kObs). Tests whether Mk' can
   # match mk_k40 if its prior is shifted to put mass on large k'. Same
   # likelihood as mkp_geo — only the hyperprior differs.
   mkd_mkp <- MkPrimeData(pd)

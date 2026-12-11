@@ -14,10 +14,11 @@ wanted <- c(".kObsFromMatrix", ".UPostMeans", ".BURNIN_FRAC", ".arm_own_files",
             ".validate_ckp", ".IsCorruptCheckpoint", ".run_arm",
             ".CheckCharOrder", ".VariableCharIdx", ".SaveResult", ".BuildSha",
             ".BUILD_SHA", ".CHAR_ORDER_STAMP", ".CheckNotFinished",
-            ".PinnedTreeLengthPrior", ".PinnedModel")
+            ".PinnedTreeLengthPrior", ".PinnedModel", ".ScriptSha")
 env   <- new.env(parent = globalenv())
 ## The helpers close over the script's ckp_dir.
 env$ckp_dir <- tempfile("ckp"); dir.create(env$ckp_dir)
+env$.scriptSha <- "abc123"
 found <- character(0L)
 for (e in src) {
   if (is.call(e) && identical(as.character(e[[1L]]), "<-") &&
@@ -363,5 +364,40 @@ env$.SaveResult(list(stop_reason = "max_time"))
 ok("result records the resolved tree-length prior",
    identical(readRDS(file.path(env$out_dir, "mkp_t01_r01.rds"))$tree_length_prior,
              pin))
+ok("result records the script's own sha",
+   identical(readRDS(file.path(env$out_dir, "mkp_t01_r01.rds"))$script_sha,
+             "abc123"))
+
+## ---- .ScriptSha: a `.sha` at the source root, as a `git archive` leaves it ---
+root <- tempfile("src"); dir.create(file.path(root, "data-raw", "hamilton"),
+                                    recursive = TRUE)
+fake <- file.path(root, "data-raw", "hamilton", "run_one.R"); file.create(fake)
+ok("no .sha, no env var: NA", is.na(env$.ScriptSha(fake)))
+writeLines("deadbeef", file.path(root, ".sha"))
+ok("reads <root>/.sha", identical(env$.ScriptSha(fake), "deadbeef"))
+
+## ---- top level order (#499) --------------------------------------------------
+## The lifted-by-name checks above cannot see that .PIN was computed before
+## .PinnedTreeLengthPrior was defined, so run the real script top level against a
+## tiny dataset; MKP_RUN_ONE_STOP_AFTER_PIN stops it before the MCMC.
+fx <- tempfile("fx"); ds <- file.path(fx, "tree_01", "rep_01")
+dir.create(ds, recursive = TRUE)
+taxa <- paste0("t", 1:6)
+states <- list(c(0, 0, 0, 1, 1, 1), c(0, 1, 0, 1, 0, 1), c(0, 0, 1, 1, 2, 2))
+for (i in seq_along(states)) {
+  ape::write.nexus.data(setNames(as.list(as.character(states[[i]])), taxa),
+                        file = file.path(ds, sprintf("chr%d.nex", i)),
+                        format = "standard")
+}
+ape::write.tree(ape::rtree(6, tip.label = taxa), file.path(fx, "tree_01", "tree.nwk"))
+fxp <- normalizePath(fx, winslash = "/")
+Sys.setenv(MKP_RUN_ONE_STOP_AFTER_PIN = "1")
+res <- suppressWarnings(system2(
+  file.path(R.home("bin"), "Rscript"),
+  c("data-raw/hamilton/run_one.R", "1", "1", dQuote(fxp, FALSE),
+    dQuote(paste0(fxp, "/out"), FALSE), "mkp"),
+  stdout = TRUE, stderr = TRUE))
+ok("run_one.R top level reaches the pin without error",
+   is.null(attr(res, "status")) && any(grepl("^PIN expSteps=", res)))
 
 cat("\nALL CHECKS PASSED\n")

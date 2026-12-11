@@ -9,6 +9,12 @@ stopifnot(requireNamespace("MkPrime", quietly = TRUE))
 stopifnot(requireNamespace("TreeTools", quietly = TRUE))
 stopifnot(requireNamespace("usethis", quietly = TRUE))
 
+# Not reproducible as written: this path is hard-coded and the saved object
+# records no neotrans commit (only `nSource`), so the corpus it was built from
+# cannot be recovered. `.KObs` below counts states seen only inside
+# polymorphisms, whereas MkPrime's `.PhyDatToIntMatrix` resolves those to NA
+# (kObs counts non-NA cells); defensible for a pre-data prior, but a difference.
+# Left as is pending the decision tracked in #53.
 neotransProjects <- "C:/Users/pjjg18/GitHub/neotrans/inst/projects"
 if (!dir.exists(neotransProjects)) {
   stop("neotrans project directory not found: ", neotransProjects)
