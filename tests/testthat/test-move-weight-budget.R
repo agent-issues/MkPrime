@@ -68,3 +68,27 @@ test_that(".CheckMoveWeights rejects anything but a distribution", {
   expect_error(MkPrime:::.CheckMoveWeights(c(a = 0.5, b = 0.4)), "sum to 1")
   expect_silent(MkPrime:::.CheckMoveWeights(c(a = 0.5, b = 0.5)))
 })
+
+test_that(".PerturbMoveWeights keeps every free move at its floor (#510)", {
+  moveNames <- c("tree_length", "branch_lengths", "nni", "spr", "gibbs_kPrime")
+  pinned <- c(gibbs_kPrime = 0.1)
+  free <- setdiff(moveNames, names(pinned))
+  Candidates <- function(w, ...) {
+    set.seed(5104)
+    unlist(lapply(1:300, function(i) {
+      MkPrime:::.PerturbMoveWeights(setNames(w, moveNames), pinned, moveNames,
+                                    ...)
+    }), recursive = FALSE)
+  }
+  lowest <- vapply(Candidates(c(0.01, 0.6, 0.2, 0.09, 0.1)),
+                   function(w) min(w[free]), 0)
+  expect_gte(min(lowest), 0.01 - 1e-12)
+
+  cands <- Candidates(c(0.02, 0.6, 0.19, 0.09, 0.1),
+                      scalarFloorMoves = "tree_length")
+  expect_gte(min(vapply(cands, `[[`, 0, "tree_length")), 0.02 - 1e-12)
+  for (w in cands) {
+    expect_equal(sum(w), 1)
+    expect_identical(w[["gibbs_kPrime"]], 0.1)
+  }
+})

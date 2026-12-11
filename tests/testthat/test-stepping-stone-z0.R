@@ -216,10 +216,47 @@ test_that("default logseries subtracts log Z0 (#365)", {
                tolerance = 1e-6)
 })
 
+# k'_i enters the likelihood only through character i (the joint
+# ascertainment term holds no k'), so the log ML is a sum over characters of
+# one-dimensional sums, which reach the default cap K = 200 cheaply.
+.Z0ExactLogMlLogseries <- function() {
+  tree <- .Z0Tree()
+  mkd <- .Z0Data()
+  model <- MkPrime:::.FinalizeModel(MkPrimeModel(kPrimePrior = "logseries"),
+                                    tree, mkd)
+  state <- MkPrime:::.InitState(tree, mkd, model)
+  dataPtr <- MkPrime:::.InitMcmcData(mkd, model)
+  LogLik <- function(kPrime) {
+    state$kPrime <- kPrime
+    statePtr <- MkPrime:::.InitMcmcChain(state)
+    MkPrime:::fill_partition_cache(dataPtr, statePtr)
+    MkPrime:::eval_full_loglik_cpp(dataPtr, statePtr)
+  }
+  K <- model$kprimeTruncK
+  lsC <- model$kprimeLogseriesC
+  logPrior <- (2:K) * log(lsC) - log(2:K)
+  logPrior <- logPrior - .LogSumExp(logPrior)
+  kObs <- mkd$kObs
+  base <- LogLik(kObs)
+  Shift <- function(i, k) {
+    kp <- kObs
+    kp[i] <- k
+    LogLik(kp) - base
+  }
+  perChar <- vapply(seq_along(kObs), function(i) {
+    k <- kObs[i]:K
+    .LogSumExp(vapply(k, Shift, 0, i = i) + logPrior[k - 1L])
+  }, 0)
+  joint <- c(5L, 9L, 17L)
+  stopifnot(abs(LogLik(joint) - base -
+                  sum(vapply(seq_along(joint), function(i) {
+                    Shift(i, joint[i])
+                  }, 0))) < 1e-10)
+  base + sum(perChar)
+}
+
 test_that("default logseries stepping stone matches the exact log ML (#365)", {
-  # Exact value by enumerating k'_i in [kObs_i, 30] under the untruncated
-  # logseries pmf (c = 0.7); the omitted tail is 3e-6 per character.
-  exact <- -13.63322
+  exact <- .Z0ExactLogMlLogseries()
   local_mocked_bindings(
     .SchedulePins = function(moveWeights, moveTypes, userPins) userPins,
     .package = "MkPrime"
@@ -231,7 +268,7 @@ test_that("default logseries stepping stone matches the exact log ML (#365)", {
     nStones = 20L, nIter = 2000L, warmup = 200L, fixTopology = TRUE,
     nRuns = 1L, verbose = FALSE
   )
-  # Before the fix it sat -log Z0 = 2.58 above the exact value; seeds spread
-  # by about 0.01.
-  expect_lt(abs(ss$log_marginal - exact), 0.25)
+  # Without the log Z0 term it sits 2.58 above the exact value; over seeds
+  # the estimate spreads by about 0.01.
+  expect_lt(abs(ss$log_marginal - exact), 0.04)
 })

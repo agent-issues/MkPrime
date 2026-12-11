@@ -605,6 +605,10 @@ MkPrimeMCMC <- function(
   if (nBranchBins < 2L) {
     cli::cli_abort("{.arg nBranchBins} must be at least 2, got {nBranchBins}.")
   }
+  if (!(is.numeric(gibbsWarmupFactor) && length(gibbsWarmupFactor) == 1L &&
+        isTRUE(gibbsWarmupFactor > 0 && gibbsWarmupFactor <= 1))) {
+    cli::cli_abort("{.arg gibbsWarmupFactor} must be a number in (0, 1].")
+  }
 
   # Validate moveWeights (M-092: adaptive scheduler)
   if (!is.null(moveWeights)) {
@@ -614,12 +618,13 @@ MkPrimeMCMC <- function(
         "{.arg moveWeights} must be a named numeric vector or NULL."
       )
     }
-    validNames <- .ValidMoveNames()
     nms <- names(moveWeights)
-    # Per-class moves are instantiated as "<type>_<classIdx>".
-    isPerClass <- grepl("_[0-9]+$", nms) &
-      sub("_[0-9]+$", "", nms) %in% .kPerClassMoveTypes
-    bad <- nms[!(nms %in% validNames | isPerClass)]
+    # Extension moves, "<extension>_<move>" and "scale_param_<parameter>",
+    # are checked by .CheckPinNames() once the model is known.
+    maybeExtension <- grepl("_", nms) &
+      !sub("_[0-9]+$", "", nms) %in% .ValidMoveNames()
+    known <- nms %in% .ValidMoveNames() | .IsPerClassName(nms) | maybeExtension
+    bad <- nms[!known]
     if (length(bad) > 0L) {
       cli::cli_abort(
         "{.arg moveWeights} contains unknown move name{?s}: {.val {bad}}."

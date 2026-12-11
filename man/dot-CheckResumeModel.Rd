@@ -8,6 +8,7 @@
 }
 \description{
 Compares only fields the checkpoint recorded, so a checkpoint that predates
-a field still resumes.
+a field still resumes. A NULL k' prior constant or truncation is read as its
+default.
 }
 \keyword{internal}

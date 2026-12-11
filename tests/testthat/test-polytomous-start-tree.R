@@ -95,3 +95,13 @@ test_that("mkp_stepping_stone resolves a polytomous start tree", {
   )
   expect_true(is.finite(ss$log_marginal))
 })
+
+test_that(".PrepareStartTree refuses a tree whose edges omit a tip (#495)", {
+  # ape::unroot(NJTree(...)) can return a tree like this: every label present,
+  # but one tip never named in the edge matrix.
+  tree <- structure(list(
+    edge = cbind(c(6L, 6L, 7L, 7L, 8L, 8L), c(1L, 7L, 2L, 8L, 3L, 4L)),
+    edge.length = rep(0.1, 6L), tip.label = letters[1:5], Nnode = 3L
+  ), class = "phylo")
+  expect_error(.PrepareStartTree(tree, PolyData(tree), 10), "\"e\"")
+})

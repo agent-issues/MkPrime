@@ -26,7 +26,8 @@
 # Informative coding needs a fixed k.
 .kModelCheckKnown <- setNames(rep(3L, 7L), 1:7)
 
-.ModelCheckpoint <- function(model, knownStates = integer(0)) {
+.ModelCheckpoint <- function(model, knownStates = integer(0),
+                             initValues = NULL) {
   cpFile <- tempfile(fileext = ".ckp")
   logFile <- tempfile(fileext = ".log")
   setTimeLimit(elapsed = 120, transient = TRUE)
@@ -34,7 +35,7 @@
   set.seed(379)
   suppressWarnings(suppressMessages(
     RunMkPrime(.ModelCheckData(), .ModelCheckTree(), model = model,
-               knownStates = knownStates,
+               knownStates = knownStates, initValues = initValues,
                mcmc = .ModelCheckMcmc(cpFile, logFile), verbosity = 0L)))
   list(cpFile = cpFile, logFile = logFile,
        files = c(cpFile, logFile, sub("\\.[^.]+$", "_1.log", logFile),
@@ -152,4 +153,74 @@ test_that("A resume aborts across a change of likelihood", {
                   verbosity = 0L),
     "different likelihood"
   )
+})
+
+test_that("Resume aborts on a changed k' prior constant (#507)", {
+  expect_error(.CheckResumeModel(MkPrimeModel(kprimeTruncK = 40L),
+                                 MkPrimeModel(kprimeTruncK = 6L)),
+               "kprimeTruncK")
+  # A model without the field scores K = 200.
+  noK <- MkPrimeModel()
+  noK$kprimeTruncK <- NULL
+  expect_error(.CheckResumeModel(noK, MkPrimeModel(kprimeTruncK = 6L)),
+               "kprimeTruncK")
+  expect_no_error(.CheckResumeModel(noK, MkPrimeModel(kprimeTruncK = 200L)))
+  Logseries <- function(lsC) {
+    MkPrimeModel(kPrimePrior = "logseries", kprimeLogseriesC = lsC)
+  }
+  expect_error(.CheckResumeModel(Logseries(0.7), Logseries(0.3)),
+               "kprimeLogseriesC")
+  expect_no_error(.CheckResumeModel(Logseries(0.7), Logseries(0.7)))
+  # c is not a parameter of the geometric prior.
+  geomC <- MkPrimeModel()
+  geomC$kprimeLogseriesC <- 0.3
+  expect_no_error(.CheckResumeModel(MkPrimeModel(), geomC))
+
+  EmpGeom <- function(table = NULL) {
+    MkPrimeModel(kPrimePrior = "empirical_geometric", empiricalNObs = table)
+  }
+  custom <- .EmpiricalNObs()
+  custom$body[1:2] <- custom$body[2:1]
+  expect_error(.CheckResumeModel(EmpGeom(), EmpGeom(custom)), "empiricalNObs")
+  expect_error(.CheckResumeModel(EmpGeom(custom), EmpGeom()), "empiricalNObs")
+  expect_no_error(.CheckResumeModel(EmpGeom(), EmpGeom(.EmpiricalNObs())))
+})
+
+test_that("RunMkPrime auto-resume refuses a changed kprimeTruncK (#507)", {
+  ck <- .ModelCheckpoint(MkPrimeModel(kprimeTruncK = 40L))
+  on.exit(unlink(ck$files), add = TRUE)
+  expect_error(
+    RunMkPrime(.ModelCheckData(), .ModelCheckTree(),
+               model = MkPrimeModel(kprimeTruncK = 6L),
+               mcmc = .ModelCheckMcmc(ck$cpFile, ck$logFile), verbosity = 0L),
+    "kprimeTruncK"
+  )
+})
+
+test_that("RunMkPrime auto-resume warns that initValues are ignored (#508)", {
+  ck <- .ModelCheckpoint(MkPrimeModel())
+  on.exit(unlink(ck$files), add = TRUE)
+  expect_warning(
+    RunMkPrime(.ModelCheckData(), .ModelCheckTree(),
+               initValues = list(rate_loss = 2),
+               mcmc = .ModelCheckMcmc(ck$cpFile, ck$logFile), verbosity = 0L),
+    "initValues"
+  )
+})
+
+test_that("auto-resume with the run's own initValues does not warn (#508)", {
+  init <- list(rate_loss = 2)
+  ck <- .ModelCheckpoint(MkPrimeModel(), initValues = init)
+  on.exit(unlink(ck$files), add = TRUE)
+  warned <- character(0)
+  withCallingHandlers(
+    RunMkPrime(.ModelCheckData(), .ModelCheckTree(), initValues = init,
+               mcmc = .ModelCheckMcmc(ck$cpFile, ck$logFile), verbosity = 0L),
+    warning = function(w) {
+      warned <<- c(warned, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_false(any(grepl("initValues", warned)))
+  expect_identical(readRDS(ck$cpFile)$mcmc$initValues, init)
 })

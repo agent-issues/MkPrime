@@ -126,3 +126,41 @@ test_that("a default run too short to tune stops, rather than skip Tuning (#402)
   expect_identical(res$stop_reason, "too_short")
   expect_equal(nrow(res$samples), 0L)
 })
+
+test_that("each scale_param move tunes from its own count (#509)", {
+  moves <- list(MkPrime:::.ScaleParamMove("a", index = 5L),
+                MkPrime:::.ScaleParamMove("b", index = 6L))
+  nm <- c("scale_param_a", "scale_param_b")
+  expect_identical(.TuningWindowSpent(setNames(c(12, 4), nm), moves),
+                   c(TRUE, FALSE))
+  # Six and two proposals a batch: b must still adapt.
+  tuning <- list()
+  count <- setNames(c(0, 0), nm)
+  for (batch in 1:40) {
+    count <- count + c(6, 2)
+    tuning <- MkPrime:::.AdaptTuning(tuning, count, count, moves)
+    count[.TuningWindowSpent(count, moves)] <- 0
+  }
+  expect_false(is.null(tuning$scale_param_b))
+  expect_gt(tuning$scale_param_b, 0.5)
+})
+
+test_that("an incumbent re-measured past nIter does not cost the samples (#510)", {
+  skip_on_cran()
+  skip_under_memcheck()
+  # No window yields a rate, so the incumbent is measured twice if allowed:
+  # five 500-iteration windows where the start-of-round check counted four.
+  # One round, as a second that cannot fit stops the run as too_short.
+  local_mocked_bindings(
+    .MinEssRate = function(...) list(rate = NA_real_, ess = NA_real_,
+                                     frozen = NA)
+  )
+  set.seed(5107)
+  res <- .AdaptInputsRun(MkPrimeMCMC(
+    nIter = 2900L, thin = 5L, minWarmup = 500L, maxWarmup = 500L,
+    autoTune = TRUE, tuningRounds = 1L, joint2d = FALSE, nRuns = 1L,
+    nChains = 1L, nCore = 1L, maxTime = 60
+  ))
+  expect_gt(nrow(res$samples), 0L)
+  expect_false(identical(res$stop_reason, "too_short"))
+})

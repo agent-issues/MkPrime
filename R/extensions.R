@@ -174,6 +174,13 @@ MkPrimeExtension <- function(pointer) {
     })
   }), recursive = FALSE)
   for (j in seq_along(own)) own[[j]]$sliceParamIdx <- j - 1L
+  # The scalar floor .ApplyScalarFloor() gave the core moves; raising those
+  # again would change schedules without extensions.
+  weights <- vapply(c(moves, scaleMoves, own), `[[`, numeric(1), "weight")
+  floorVal <- 0.02 * sum(weights)
+  for (j in seq_along(scaleMoves)) {
+    scaleMoves[[j]]$weight <- max(scaleMoves[[j]]$weight, floorVal)
+  }
   # Return:
   c(moves, scaleMoves, own)
 }

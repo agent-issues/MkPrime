@@ -795,3 +795,10 @@ test_that(".BuildResult surfaces every run's frozen schedule (#68)", {
   expect_equal(result$runMoveWeights[[1]], c(nni = 0.7, spr = 0.3))
   expect_equal(result$runMoveWeights[[2]], c(nni = 0.4, spr = 0.6))
 })
+
+test_that("MkPrimeMCMC() checks gibbsWarmupFactor is in (0, 1] (#510)", {
+  for (bad in list(NA_real_, -1, 0, 2, c(0.5, 0.5), "a")) {
+    expect_error(MkPrimeMCMC(gibbsWarmupFactor = bad), "gibbsWarmupFactor")
+  }
+  expect_identical(MkPrimeMCMC(gibbsWarmupFactor = 1)$gibbsWarmupFactor, 1)
+})

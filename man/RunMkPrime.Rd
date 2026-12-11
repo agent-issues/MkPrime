@@ -61,9 +61,10 @@ rescaled so that the rate averaged over characters remains 1.
 other characters, as it cannot then affect the likelihood.}
 
 \item{initValues}{Named list giving starting values for any of
-\code{tree_length}, \code{rel_br_lengths}, \code{rate_loss}, \code{rate_log_sd}, \code{rate_neo}
-and \code{kPrime}, applied to every chain of every run; \code{NULL} uses the
-defaults. Ignored when resuming from a checkpoint.}
+\code{tree_length}, \code{rel_br_lengths} (one per row of \code{tree$edge}),
+\code{rate_loss}, \code{rate_log_sd}, \code{rate_neo} and \code{kPrime}, applied to every
+chain of every run; \code{NULL} uses the defaults, and a resume ignores
+them, with a warning.}
 
 \item{unlink}{Character vector of model-component tokens to unlink
 across classes. Layer 1 honours \code{"shape"} (per-class \code{rate_log_sd}) and
