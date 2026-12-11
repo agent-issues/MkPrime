@@ -80,11 +80,12 @@ accelerates the bulk.
 Hold the tree $T$, branch lengths, and the other scalars $\theta=(\text{rateLoss},
 \text{rateLogSd},\text{rateNeo},\dots)$ fixed. The shipped marginal evaluator
 `cpp_log_likelihood_marginal` (`src/mcmc.cpp`, the warm branch opened by
-`// Cache fast-path: reuse stored raw charLL, only re-do the logSumExp`) computes,
+`// Cache fast-path: if the charLL cache is valid, skip the helper call`) computes,
 per transformational character $i$,
 $$\log m_i(p) \;=\; \operatorname*{logSumExp}_{u\in S_i}\big(\mathrm{charLLCache}[i,u] + \log p + u\log(1-p)\big)\;+\;\Delta_i(p)\;-\;\log Z(p),$$
-with support $S_i=\{0,\dots,n\mathrm{Eff}_i-1\}$ (set at cache-fill, **fixed**
-during a `p`-move), raw per-(char,$k'$) log-likelihood $\mathrm{charLLCache}[i,u]
+with support $S_i=\{0,\dots,n\mathrm{Eff}_i-1\}$ (the early-termination
+support at the current $p$, which `marginal_support_at_p` replays on the cached
+raw LLs; §6.7), raw per-(char,$k'$) log-likelihood $\mathrm{charLLCache}[i,u]
 =\log L_i(u)$, the shift $\Delta_i(p)=(k_{\mathrm{obs},i}-2)\log(1-p)$ (the two
 `charLL = mx + std::log(s) + (kObs_ti - 2) * log1mP - logZA` lines in
 `cpp_log_likelihood_marginal`, one per cache path), and the truncation
@@ -174,14 +175,13 @@ $\pi_{\mathrm{aug}}$ invariant.
 $\prod_i\mathbf 1\{u_i<|S_i(p^\star)|\}$.)
 
 ### 3.3 Closed forms
-* $n\log Z(p) = n\,\log\!\big(1-(1-p)^{K-1}\big)$, computed as
-  `nTrans * mkp::log1m_exp((K - 1) * log1mP)`: the `logZA` the marginal
-  evaluator subtracts once per character (the block tagged
-  `MARGINAL-K-TRUNC-001` in `cpp_log_likelihood_marginal`).
-* $A(p)-A(p^\star)$ is `joint_asc_shift(*data, *state, state_hyper(*state),
-  KprimeHyper{pStar, ...})`, which sums `trans_joint_asc` over the
-  transformational partitions at each of the two hyperparameter sets: the
-  same term the evaluator subtracts.
+* $n\log Z(p) = n\,\log\!\big(1-(1-p)^{K-1}\big)$: case 35 computes it as
+  `(double)nTrans * mkp::log1m_exp((K - 1) * log1mP)`, and the marginal
+  evaluator subtracts `logZA = mkp::log1m_exp((K - 1) * log1mP)` once per
+  character.
+* $A(p)-A(p^\star)$ is the `joint_asc_shift` term of `logAlpha` in case 35,
+  which sums `trans_joint_asc_log` over the transformational partitions at
+  each of the two hyperparameter sets: the same term the evaluator subtracts.
 
 So the Gibbs-p uses the same arithmetic as the target it samples.
 
@@ -205,8 +205,9 @@ puts mass $\pi(x)\,a(x)$ on $r = 1$, where $a(x)$ is the probability that the
 flag is set at $x$, and the move preserves that only if
 $(\pi a)K_{35} = \pi a$, which fails unless $a$ is constant in $p$. The first
 implementation ran only on a warm cache. Every other move clears the cache on
-entry and on rejection and refills it when it accepts, so the cache was warm
-exactly when the last such move had been accepted. That acceptance rate
+entry; an accepted MH move refills it, while a rejection, a refusal, a
+self-accepting multi-configuration move or a slice move leaves it cold. So
+whether the move fired depended on the preceding move's acceptance, which
 depends on $p$, and beside `scale_p` the move biased the posterior sd of $p$
 by up to 17% (#511). The move therefore refills a cold cache at the current
 $p$ (§6.1). The refusals that remain depend only on the data and the chain:
@@ -261,8 +262,9 @@ $u$ must match `rbeta(a+n, b+S+c_A)` in distribution.
    `state->p=p*`; **`state->charLLCacheReady=false`** then
    `state->logLik = compute_full_loglik` (which now takes the COLD path: re-prune
    the raw LLs and re-run the M-164 early-termination at $p^\star$);
-   `state->logPrior = compute_log_prior`. On reject: leave `p`, `logLik`,
-   `logPrior`, and the cache untouched. The new move id IS added to the entry/
+   `state->logPrior = compute_log_prior`. On reject: leave `p`, `logLik` and
+   `logPrior` untouched (the cache keeps any entry refill, made against the
+   committed state). The new move id IS added to the entry/
    reject carve-outs (the two `moveType != 30 && moveType != 35` guards in
    `do_move_impl`, one on entry and one on the reject path) so
    that on *entry* a warm cache, filled at the current $p$ by the preceding
@@ -283,7 +285,7 @@ pruning loop, cutoff $\log = -25$) **at the $p$ in force when the cache was fill
 weight $p(1-p)^u$ has a heavier upper tail at smaller $p$, so candidates that are
 negligible (dropped) at a fill-$p$ can carry real mass at a much smaller $p$.
 
-Consequence: the warm fast-path (`// Cache fast-path: reuse stored raw charLL`)
+Consequence: the warm fast-path (`// Cache fast-path: if the charLL cache is valid`)
 re-weights only the *stored*
 candidates. After a **large downward $p$-jump** it cannot recover the now-relevant
 high-$u$ tail it never stored, and **undercounts** the marginal (empirically
@@ -323,7 +325,7 @@ What this means for invariance:
 
 Verified: `tests/testthat/test-marginal-k-free-topology.R` asserts
 committed $==$ cold and warm $==$ cold to $10^{-8}$ after every case-35 fire
-(both Model A and B), and that the case-35 chain's $E[p]$ matches the
+and that the case-35 chain's $E[p]$ matches the
 grid-tabulated analytic $\pi(p\mid\theta,\text{tree})$ to $0.02$.
 
 ---
@@ -335,7 +337,7 @@ grid-tabulated analytic $\pi(p\mid\theta,\text{tree})$ to $0.02$.
   carry no scalar conjugate `p` and must not schedule the move.
 * **Neomorphic characters** carry $k=k_{\mathrm{obs}}$, no `p` dependence, and do
   not enter $n$, $S$, or $c_A$ (sum is over `transIdxGlobal` only) — matching
-  case 9 and the prior.
+  the prior.
 * **Not a new target.** The move changes mixing, not the stationary
   distribution. The pre-registered acceptance gates are: (i) untruncated-limit
   reduction to `rbeta(a+n,b+S+c_A)` under `coding = "none"`;

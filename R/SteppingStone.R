@@ -52,10 +52,12 @@
 #'
 #' @details
 #' Every stone runs for `warmup + nIter` iterations under the schedule `model`
-#' and `mcmc` specify, less the 2D joint proposals (which need a correlation
-#' this function does not adapt) and `gibbs_p_marginal` (which is not
-#' tempered), and with no weight adaptation. An estimate is therefore
-#' comparable only with others computed under the same `model` and `mcmc`.
+#' and `mcmc` specify, with the moves of any prior-only [MkPrimeExtension()],
+#' less the 2D joint proposals (which need a correlation this function does not
+#' adapt) and `gibbs_p_marginal` (which is not tempered), and with no weight
+#' adaptation. An estimate is therefore comparable only with others computed
+#' under the same `model` and `mcmc`. An extension's `log_prior` need not be
+#' normalised: the estimate is taken relative to the prior stone.
 #' One iteration performs one move, so a stone updates a parameter about
 #' `nIter` times the weight of the moves that change it; a large tree, whose
 #' many branch lengths share those weights, needs a correspondingly larger
@@ -65,10 +67,6 @@
 #' the prior-only stone is normalised on `k' >= kObs` alone; the estimate adds
 #' back the log prior mass of that region, integrated numerically over the
 #' `k'` prior's hyperparameters.
-#'
-#' The stones sample the parameters of any [MkPrimeExtension()] with the rest.
-#' If an extension's `log_prior` omits a normalising constant, the estimate is
-#' the marginal likelihood under the normalised prior.
 #'
 #' Each run is one chain that carries its state from stone to stone.
 #' Odd-numbered runs first sample the posterior for `burnin` iterations, then

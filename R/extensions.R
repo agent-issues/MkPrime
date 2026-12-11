@@ -10,7 +10,7 @@
 #' extension models are given to the extension, not to [MkPrimeData()]. Beside
 #' an extension likelihood, moves that score candidates with MkPrime's
 #' likelihood alone (Gibbs and weighted topology moves, the block Gibbs
-#' branch move, and slice sampling of tree length) are not used,
+#' branch move, and slice sampling) are not used,
 #' [mkp_stepping_stone()] is unavailable, and partition classes cannot be
 #' unlinked (`RunMkPrime(unlink)`).
 #'

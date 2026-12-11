@@ -849,28 +849,44 @@ static inline bool joint_asc_on(const McmcData& data) {
   return data.codingType != 0 && data.transIdxGlobal.size() > 0;
 }
 
-// The joint ascertainment term of transformational partition partIdx
-// (joint_asc.h) at the tree (parent, child, edgeLen) under the state's rates
-// and hyperparameters `hyper`. classRateNorm is state_class_rate_norm(), which
-// sums over every partition, so callers that visit several compute it once.
+// The joint ascertainment term (joint_asc.h) of transformational partition
+// partIdx at edge lengths edgeLen * classRate, with logPrior =
+// kprime_log_prior_table(data, hyper): a loop over partitions builds it once.
+static double trans_joint_asc_with(const McmcData& data, int partIdx,
+                                   const IntegerVector& parent,
+                                   const IntegerVector& child,
+                                   const NumericVector& edgeLen,
+                                   double classRate, double rateLogSd,
+                                   double rateNeo, double betaScale,
+                                   const std::vector<double>& logPrior,
+                                   JointAscCache* cache) {
+  const double transScale =
+    compute_partition_scales(rateNeo, data.nNeo, data.nTrans).trans;
+  NumericVector scaledEdge(edgeLen.size());
+  for (int i = 0; i < edgeLen.size(); ++i)
+    scaledEdge[i] = edgeLen[i] * classRate * transScale;
+  const NumericVector rates = rateLogSd > 0.0
+    ? cpp_acrv_rates(rateLogSd, data.nCat, data.acrvZ)
+    : NumericVector(1, 1.0);
+  // Return:
+  return trans_joint_asc_log(data, partIdx, parent, child, scaledEdge, rates,
+                             betaScale, logPrior, cache);
+}
+
+// The same under the state's parameters for partition partIdx. classRateNorm
+// is state_class_rate_norm(), which sums over every partition.
 static double partition_joint_asc(const McmcData& data, McmcState& state,
                                   int partIdx, const IntegerVector& parent,
                                   const IntegerVector& child,
                                   const NumericVector& edgeLen,
-                                  const KprimeHyper& hyper,
+                                  const std::vector<double>& logPrior,
                                   double classRateNorm) {
   const PartEvalParams pe =
     part_eval_params(data, state, partIdx, classRateNorm);
-  NumericVector el = edgeLen;
-  if (pe.classRate != 1.0) {
-    el = NumericVector(edgeLen.size());
-    for (int e = 0; e < edgeLen.size(); ++e)
-      el[e] = edgeLen[e] * pe.classRate;
-  }
   // Return:
-  return trans_joint_asc(data, partIdx, parent, child, el, pe.rateLogSd,
-                         pe.rateNeo, state.betaScale, hyper,
-                         &state.clWs.joint);
+  return trans_joint_asc_with(data, partIdx, parent, child, edgeLen,
+                              pe.classRate, pe.rateLogSd, pe.rateNeo,
+                              state.betaScale, logPrior, &state.clWs.joint);
 }
 
 // The joint ascertainment terms of all transformational partitions, summed,
@@ -881,11 +897,13 @@ static double joint_asc_at(const McmcData& data, McmcState& state,
                            const NumericVector& edgeLen) {
   if (!joint_asc_on(data)) return 0.0;
   const double classRateNorm = state_class_rate_norm(data, state);
+  const std::vector<double> logPrior =
+    kprime_log_prior_table(data, state_hyper(state));
   double J = 0.0;
   for (int pi = 0; pi < (int)data.parts.size(); ++pi) {
     if (data.parts[pi].type != 1) continue;
     J += partition_joint_asc(data, state, pi, parent, child, edgeLen,
-                             state_hyper(state), classRateNorm);
+                             logPrior, classRateNorm);
   }
   // Return:
   return J;
@@ -903,14 +921,16 @@ static double joint_asc_shift(const McmcData& data, McmcState& state,
   for (int i = 0; i < nEdge; ++i)
     edgeLen[i] = state.treeLength * state.relBrLengths[i];
   const double classRateNorm = state_class_rate_norm(data, state);
+  const std::vector<double> priorFrom = kprime_log_prior_table(data, from);
+  const std::vector<double> priorTo = kprime_log_prior_table(data, to);
   double total = 0.0;
   for (int pi = 0; pi < (int)data.parts.size(); ++pi) {
     if (data.parts[pi].type != 1) continue;
     const double d =
       partition_joint_asc(data, state, pi, state.parent, state.child, edgeLen,
-                          from, classRateNorm) -
+                          priorFrom, classRateNorm) -
       partition_joint_asc(data, state, pi, state.parent, state.child, edgeLen,
-                          to, classRateNorm);
+                          priorTo, classRateNorm);
     if (partShift) (*partShift)[pi] = d;
     total += d;
   }
@@ -4948,11 +4968,13 @@ double cpp_log_likelihood_marginal(
   auto jointAsc = [&]() {
     double J = 0.0;
     if (data.codingType == 0) return J;
+    const std::vector<double> logPrior =
+      kprime_log_prior_table(data, state_hyper(state));
     for (int pi = 0; pi < nParts; ++pi) {
       if (data.parts[pi].type != 1) continue;
-      J += trans_joint_asc(data, pi, parent, child, edgeLen, rateLogSd,
-                           rateNeo, state.betaScale, state_hyper(state),
-                           ws ? &ws->joint : nullptr);
+      J += trans_joint_asc_with(data, pi, parent, child, edgeLen, 1.0,
+                                rateLogSd, rateNeo, state.betaScale, logPrior,
+                                ws ? &ws->joint : nullptr);
     }
     // Return:
     return J;
@@ -5369,8 +5391,8 @@ static bool block_kprime_shift_impl(McmcData* data, McmcState* state,
 //              p-update for the marginal_k geometric arm: imputes latent u_i
 //              from the cached per-(char,k') weights, proposes p* from the
 //              untruncated conjugate Beta, accepts with the truncation-
-//              normaliser ratio. Like case 30, a p-only move that PRESERVES
-//              the charLL cache. Derivation + math-prover verification:
+//              normaliser and joint-ascertainment ratios. Like case 30, a
+//              p-only move that PRESERVES the charLL cache. Derivation:
 //              dev/red-team/proofs/marginal-k-gibbs-p.md)
 //
 // M-065: NNI/SPR now call _impl versions directly with parent/child vectors.
@@ -5877,9 +5899,9 @@ static bool do_move_impl(McmcData* data, McmcState* state,
       const int nTrans = (int)data->transIdxGlobal.size();
       if (nTrans == 0) return false;
       // Imputation reads raw per-(char,k') LLs against the committed tree and
-      // rates. Refill a cold cache rather than skip: the cache is cold exactly
-      // when the last other move was rejected, which depends on p, and a skip
-      // decided by it does not preserve the target (#511).
+      // rates. Refill a cold cache rather than skip: whether the last other
+      // move left it cold depends on p, through that move's acceptance, and a
+      // skip decided by it does not preserve the target (#511).
       if (!state->charLLCacheReady) compute_full_loglik(*data, *state);
       if (!state->charLLCacheReady ||
           (int)state->charLLNCand.size() != nTrans ||
@@ -5961,7 +5983,8 @@ static bool do_move_impl(McmcData* data, McmcState* state,
       const double pStar  = R::rbeta(shape1, shape2);
       if (!(pStar > 0.0 && pStar < 1.0)) return false;  // boundary draw → reject
 
-      // --- Accept ratio: log α = Σ_i[ logZ_i(oldP) − logZ_i(pStar) ].
+      // --- Accept ratio: log α = Σ_i[ logZ_i(oldP) − logZ_i(pStar) ]
+      //     + A(oldP) − A(pStar), A the joint-ascertainment term.
       const double log1mPstar = std::log1p(-pStar);
       // Z = 1 − (1−p)^(K−1), shared across all trans chars.
       const double sumLogZ_old =

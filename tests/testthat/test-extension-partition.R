@@ -7,12 +7,15 @@ test_that("an extension likelihood is refused beside unlinked classes", {
   model <- MkPrimeModel(
     extensions = MkPrimeExtension(function() toy_lik_extension_cpp())
   )
+  mcmc <- MkPrimeMCMC(
+    nRuns = 1L, nIter = 20L, thin = 1L, minWarmup = 10L, maxWarmup = 10L,
+    autoTune = FALSE, maxTime = 30
+  )
   RunWith <- function(unlink) {
-    RunMkPrime(d$pd, d$tree, model = model, partition = rep(1:2, 10),
-               unlink = unlink,
-               mcmc = MkPrimeMCMC(nRuns = 1L, nIter = 20L, thin = 1L,
-                                  minWarmup = 10L, maxWarmup = 10L,
-                                  autoTune = FALSE, maxTime = 30))
+    RunMkPrime(
+      d$pd, d$tree, model = model, partition = rep(1:2, 10), unlink = unlink,
+      mcmc = mcmc
+    )
   }
   expect_error(RunWith("shape"), "unlinked")
   expect_error(RunWith("ratemultiplier"), "unlinked")
@@ -27,17 +30,20 @@ test_that("stepping-stone moves include the extension's", {
   model <- MkPrimeModel(
     extensions = MkPrimeExtension(function() toy_extension_cpp())
   )
-  moves <- MkPrime:::.SteppingStoneMoves(14L, 5L, TRUE, MkPrimeMCMC(), model,
-                                         fixTopology = FALSE, rateNeoLive = TRUE)
-  names <- vapply(moves, `[[`, "", "name")
-  expect_true(all(c("scale_param_toy_sigma", "scale_param_toy_rate") %in% names))
-  expect_false(any(grepl("^joint_", names)))
+  moves <- MkPrime:::.SteppingStoneMoves(
+    14L, 5L, TRUE, MkPrimeMCMC(), model,
+    fixTopology = FALSE, rateNeoLive = TRUE
+  )
+  moveNames <- vapply(moves, `[[`, "", "name")
+  extMoves <- c("scale_param_toy_sigma", "scale_param_toy_rate")
+  expect_true(all(extMoves %in% moveNames))
+  expect_false(any(grepl("^joint_", moveNames)))
 
-  # Each stone samples the extension's parameters alongside the core's.
   d <- ExtRunData()
   set.seed(5221L)
-  res <- mkp_stepping_stone(d$pd, d$tree, model = model, nStones = 2L,
-                            nIter = 20L, warmup = 5L, burnin = 0L, nRuns = 1L,
-                            verbose = FALSE)
+  res <- mkp_stepping_stone(
+    d$pd, d$tree, model = model, nStones = 2L, nIter = 20L, warmup = 5L,
+    burnin = 0L, nRuns = 1L, verbose = FALSE
+  )
   expect_true(is.finite(res$log_marginal))
 })

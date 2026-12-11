@@ -1,7 +1,7 @@
-# #511: gibbs_p_marginal (case 35) used to skip whenever the charLL cache was
-# cold, i.e. unless the last move other than 30/35 had been accepted. That
-# acceptance depends on p, so the skip decided by it does not preserve the
-# target; a case-35 draw must fire whatever the cache holds.
+# #511: gibbs_p_marginal (case 35) must fire whatever the charLL cache holds.
+# Whether the last move other than 30 and 35 left the cache cold depends on p,
+# through that move's acceptance, so a skip keyed on it does not preserve the
+# target.
 
 .ColdTree <- function() {
   Preorder(read.tree(text = paste0(
@@ -80,11 +80,10 @@ test_that("case 35 fires on a cold cache as on a warm one (#511)", {
     expect_false(.Move(fx, cold, 9L))
     before <- get_mcmc_state(cold)
   }
-  if (rejected) {
-    after <- get_mcmc_state(cold)
-    expect_identical(after$p, before$p)
-    expect_identical(after$logLik, before$logLik)
-  }
+  expect_true(rejected)
+  after <- get_mcmc_state(cold)
+  expect_identical(after$p, before$p)
+  expect_identical(after$logLik, before$logLik)
 })
 
 # The exact posterior of p on the fixed tree: cold log-likelihood plus log
@@ -117,8 +116,8 @@ test_that("case 35 beside scale_p samples the exact p posterior (#511)", {
   target <- .GridMoments(fx)
   statePtr <- .ColdPointer(fx, target[["mean"]])
 
-  # scale_p at a wide step accepts rarely, and more rarely where p is extreme:
-  # the acceptance-gated skip then fired case 35 mostly in the bulk.
+  # scale_p at a wide step accepts rarely, and more rarely where p is extreme,
+  # so a case 35 that fired only after an acceptance would favour the bulk.
   set.seed(5110L)
   nIter <- 12000L
   types <- sample(c(8L, 35L), nIter, replace = TRUE)

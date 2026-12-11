@@ -87,10 +87,12 @@ estimate.
 }
 \details{
 Every stone runs for \code{warmup + nIter} iterations under the schedule \code{model}
-and \code{mcmc} specify, less the 2D joint proposals (which need a correlation
-this function does not adapt) and \code{gibbs_p_marginal} (which is not
-tempered), and with no weight adaptation. An estimate is therefore
-comparable only with others computed under the same \code{model} and \code{mcmc}.
+and \code{mcmc} specify, with the moves of any prior-only \code{\link[=MkPrimeExtension]{MkPrimeExtension()}},
+less the 2D joint proposals (which need a correlation this function does not
+adapt) and \code{gibbs_p_marginal} (which is not tempered), and with no weight
+adaptation. An estimate is therefore comparable only with others computed
+under the same \code{model} and \code{mcmc}. An extension's \code{log_prior} need not be
+normalised: the estimate is taken relative to the prior stone.
 One iteration performs one move, so a stone updates a parameter about
 \code{nIter} times the weight of the moves that change it; a large tree, whose
 many branch lengths share those weights, needs a correspondingly larger
@@ -100,10 +102,6 @@ Under \code{likelihoodMode = "sampled_k"}, no stone visits \verb{k'_i < kObs_i},
 the prior-only stone is normalised on \verb{k' >= kObs} alone; the estimate adds
 back the log prior mass of that region, integrated numerically over the
 \verb{k'} prior's hyperparameters.
-
-The stones sample the parameters of any \code{\link[=MkPrimeExtension]{MkPrimeExtension()}} with the rest.
-If an extension's \code{log_prior} omits a normalising constant, the estimate is
-the marginal likelihood under the normalised prior.
 
 Each run is one chain that carries its state from stone to stone.
 Odd-numbered runs first sample the posterior for \code{burnin} iterations, then
