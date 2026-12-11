@@ -27,8 +27,9 @@ given the tree, and moves of its own on its parameters. Characters an
 extension models are given to the extension, not to \code{\link[=MkPrimeData]{MkPrimeData()}}. Beside
 an extension likelihood, moves that score candidates with MkPrime's
 likelihood alone (Gibbs and weighted topology moves, the block Gibbs
-branch move, and slice sampling of tree length) are not used, and
-\code{\link[=mkp_stepping_stone]{mkp_stepping_stone()}} is unavailable.
+branch move, and slice sampling of tree length) are not used,
+\code{\link[=mkp_stepping_stone]{mkp_stepping_stone()}} is unavailable, and partition classes cannot be
+unlinked (\code{RunMkPrime(unlink)}).
 
 Extensions may also carry integer parameters (such as latent categories),
 logged and checkpointed alongside the real ones and updated by the

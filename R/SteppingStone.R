@@ -66,6 +66,10 @@
 #' back the log prior mass of that region, integrated numerically over the
 #' `k'` prior's hyperparameters.
 #'
+#' The stones sample the parameters of any [MkPrimeExtension()] with the rest.
+#' If an extension's `log_prior` omits a normalising constant, the estimate is
+#' the marginal likelihood under the normalised prior.
+#'
 #' Each run is one chain that carries its state from stone to stone.
 #' Odd-numbered runs first sample the posterior for `burnin` iterations, then
 #' visit the stones from beta = 1 down to the prior; even-numbered runs climb
@@ -180,18 +184,10 @@ mkp_stepping_stone <- function(data, tree = NULL,
 
   starts <- .SteppingStoneStarts(tree, nRuns, fixTopology, mkd, model)
 
-  nEdge <- nrow(tree$edge)
-  nTrans <- sum(mkd$type == "transformational")
-  hasNeo <- any(mkd$type == "neomorphic")
-  # joint2d = FALSE: stepping-stone doesn't adapt rho, so joint moves
-  # would always run with rho = 0 (redundant with individual scale moves).
-  moves <- .BuildMoves(nEdge, nTrans, hasNeo, mcmc,
-                       fixTopology = fixTopology,
-                       kPrimePrior = model$kPrimePrior %||% "geometric",
-                       qHeterogeneity = isTRUE(model$qHeterogeneity),
-                       joint2d = FALSE,
-                       likelihoodMode = model$likelihoodMode %||% "sampled_k",
-                       rateNeoLive = .RateNeoLive(mkd))
+  moves <- .SteppingStoneMoves(
+    nrow(tree$edge), sum(mkd$type == "transformational"),
+    any(mkd$type == "neomorphic"), mcmc, model, fixTopology, .RateNeoLive(mkd)
+  )
   moveWeights <- vapply(moves, `[[`, numeric(1), "weight")
   names(moveWeights) <- vapply(moves, `[[`, character(1), "name")
   moveWeights <- moveWeights / sum(moveWeights)
@@ -258,6 +254,22 @@ mkp_stepping_stone <- function(data, tree = NULL,
 
   # Return:
   c(result, list(betas = betas))
+}
+
+
+# joint2d = FALSE: stepping-stone doesn't adapt rho, so joint moves would
+# always run with rho = 0 (redundant with individual scale moves).
+.SteppingStoneMoves <- function(nEdge, nTrans, hasNeo, mcmc, model,
+                                fixTopology, rateNeoLive) {
+  moves <- .BuildMoves(nEdge, nTrans, hasNeo, mcmc,
+                       fixTopology = fixTopology,
+                       kPrimePrior = model$kPrimePrior %||% "geometric",
+                       qHeterogeneity = isTRUE(model$qHeterogeneity),
+                       joint2d = FALSE,
+                       likelihoodMode = model$likelihoodMode %||% "sampled_k",
+                       rateNeoLive = rateNeoLive)
+  # Return:
+  .WithExtensionMoves(moves, model)
 }
 
 

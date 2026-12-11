@@ -101,6 +101,10 @@ the prior-only stone is normalised on \verb{k' >= kObs} alone; the estimate adds
 back the log prior mass of that region, integrated numerically over the
 \verb{k'} prior's hyperparameters.
 
+The stones sample the parameters of any \code{\link[=MkPrimeExtension]{MkPrimeExtension()}} with the rest.
+If an extension's \code{log_prior} omits a normalising constant, the estimate is
+the marginal likelihood under the normalised prior.
+
 Each run is one chain that carries its state from stone to stone.
 Odd-numbered runs first sample the posterior for \code{burnin} iterations, then
 visit the stones from beta = 1 down to the prior; even-numbered runs climb
