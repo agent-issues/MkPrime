@@ -100,7 +100,7 @@
 #'   symmetric `Dirichlet(beta_scale, ..., beta_scale)`. See the
 #'   \strong{Q-matrix heterogeneity} section below for details.
 #' @param nBetaCat Integer from 1 to 16 giving the number of equal-probability
-#'   Beta bins in the heterogeneity discretisation.
+#'   Beta bins in the heterogeneity discretization.
 #' @param betaScaleShape,betaScaleRate Shape and rate for the Gamma prior
 #'   on `beta_scale` (the symmetric Dirichlet concentration parameter).
 #'   Defaults: shape = 1, rate = 1. Ignored when `qHeterogeneity = FALSE`.
@@ -537,7 +537,7 @@ MkPrimeModel <- function(
 # A model saved before the k' prior stopped conditioning on kObs_i can still
 # carry the field that selected it. Saved logseries and beta_geometric models
 # carry "conditional" whatever the user chose: logseries ignored it, and
-# beta_geometric had no other form, so its prior has since moved (186f5a9).
+# beta_geometric had no other form.
 .CheckPriorVariant <- function(priorVariant, kPrimePrior) {
   forced <- kPrimePrior %in% c("logseries", "beta_geometric") &&
     identical(priorVariant, "conditional")
@@ -737,7 +737,6 @@ MkPrimeModel <- function(
 #' @keywords internal
 .LogseriesLogNorm <- function(c, K = Inf) {
   if (c < 1e-100) {
-    # c^k underflows: factor out c^2.
     k <- seq.int(2L, min(K, 60))
     # Return:
     return(2 * log(c) + log(sum(c ^ (k - 2) / k)))

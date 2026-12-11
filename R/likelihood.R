@@ -22,9 +22,8 @@
 #' prior, given by `model`, `p`, `kprimeAlpha` and `kprimeBeta`:
 #' \deqn{\Pr(k', y \mid V) = \pi(k') \Pr(y \mid k') /
 #'   \sum_k \pi(k) \Pr(V \mid k),}
-#' so the correction does not change with `kPrime`.
-#'
-#' Models with `qHeterogeneity = TRUE` are not supported, and raise an error.
+#' so the correction does not change with `kPrime`. `model` may not use
+#' `qHeterogeneity`.
 #'
 #' @references \insertAllCited{}
 #' @param tree A `phylo` object (from ape). Must be unrooted or rooted.

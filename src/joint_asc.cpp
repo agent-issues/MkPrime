@@ -243,8 +243,8 @@ void lumped_jc_values(const JointMaskClasses& mc,
 }
 
 // Bins of Beta(alpha, (k - 1) alpha) at real k. Cached: the qbeta and pbeta
-// calls cost more than the traversal they feed. Keyed on alpha too, as a
-// rejected beta_scale proposal or a set of tempered chains alternates values.
+// calls cost more than the traversal they feed. Holds several alphas: a
+// rejected beta_scale proposal or a set of tempered chains alternates them.
 const std::vector<double>& het_bins(double alpha, double k, int nBins) {
   using Key = std::tuple<double, int, double>;
   constexpr size_t kMaxAlphas = 4;

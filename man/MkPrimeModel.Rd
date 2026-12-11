@@ -117,7 +117,7 @@ symmetric \code{Dirichlet(beta_scale, ..., beta_scale)}. See the
 \strong{Q-matrix heterogeneity} section below for details.}
 
 \item{nBetaCat}{Integer from 1 to 16 giving the number of equal-probability
-Beta bins in the heterogeneity discretisation.}
+Beta bins in the heterogeneity discretization.}
 
 \item{betaScaleShape, betaScaleRate}{Shape and rate for the Gamma prior
 on \code{beta_scale} (the symmetric Dirichlet concentration parameter).
