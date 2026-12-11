@@ -54,6 +54,9 @@
 #'   Default `TRUE`.
 #' @param model [MkPrimeModel()] object whose \eqn{k'} prior enters the
 #'   ascertainment correction of transformational characters.
+#'   Models with `qHeterogeneity = TRUE` are not supported: this function
+#'   evaluates the JC likelihood only, and aborts rather than return the
+#'   likelihood of a different model.
 #' @param p Numeric specifying the `p` of a geometric or empirical geometric
 #'   \eqn{k'} prior; `NULL` uses the mean of its prior in `model`.
 #' @param kprimeAlpha,kprimeBeta Numeric specifying the shape parameters of a
@@ -85,6 +88,13 @@ MkpLogLikelihood <- function(tree, mkd,
     cli::cli_abort(
       "{.arg tree} must have a finite, non-negative length on every edge."
     )
+  }
+  if (isTRUE(model$qHeterogeneity)) {
+    cli::cli_abort(c(
+      "{.fn MkpLogLikelihood} does not support {.code qHeterogeneity = TRUE}.",
+      i = "It evaluates the JC likelihood, without the F81 mixture over
+           {.field beta_scale}."
+    ))
   }
   coding <- match.arg(coding, c("variable", "informative", "none"))
   .CheckTransformationalCoding(coding, relabel, mkd)

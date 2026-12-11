@@ -16,12 +16,25 @@ inline double log1m_exp(double x) {
   return (x > -kLn2) ? std::log(-std::expm1(x)) : std::log1p(-std::exp(x));
 }
 
+// log(sum_{k=2}^{K} c^k / k) for tiny c, where c^k underflows; factored as
+// 2 log c + log(sum c^(k - 2) / k), whose terms fall by 1e100 each.
+inline double logseries_log_norm_tiny(double c, int K) {
+  double s = 0.0;
+  double ck = 1.0;
+  for (int k = 2; k <= K && k <= 60; ++k) {
+    s += ck / k;
+    ck *= c;
+  }
+  return 2.0 * std::log(c) + std::log(s);
+}
+
 // log of the logseries normaliser over k' >= 2:
 //   sum_{k>=2} c^k / k = -log(1 - c) - c.
 // Below c = 0.25 the difference cancels, so sum the series directly; its terms
 // fall by at least 4x each, so 60 terms reach well below double precision.
 // Mirrored by .LogseriesLogNorm() in R/MkPrimeModel.R.
 inline double logseries_log_norm(double c) {
+  if (c < 1e-100) return logseries_log_norm_tiny(c, 60);
   double s;
   if (c < 0.25) {
     s = 0.0;
@@ -41,6 +54,7 @@ inline double logseries_log_norm(double c) {
 // Terms are positive and K <= 256, so the direct sum is exact to rounding.
 // Mirrored by .LogseriesLogNorm(c, K) in R/MkPrimeModel.R.
 inline double logseries_log_norm_capped(double c, int K) {
+  if (c < 1e-100) return logseries_log_norm_tiny(c, K);
   double s = 0.0;
   double ck = c;
   for (int k = 2; k <= K; ++k) {

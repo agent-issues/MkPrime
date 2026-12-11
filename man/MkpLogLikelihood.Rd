@@ -58,7 +58,10 @@ character's k through \code{knownStates} in \code{\link[=MkPrimeData]{MkPrimeDat
 Default \code{TRUE}.}
 
 \item{model}{\code{\link[=MkPrimeModel]{MkPrimeModel()}} object whose \eqn{k'} prior enters the
-ascertainment correction of transformational characters.}
+ascertainment correction of transformational characters.
+Models with \code{qHeterogeneity = TRUE} are not supported: this function
+evaluates the JC likelihood only, and aborts rather than return the
+likelihood of a different model.}
 
 \item{p}{Numeric specifying the \code{p} of a geometric or empirical geometric
 \eqn{k'} prior; \code{NULL} uses the mean of its prior in \code{model}.}

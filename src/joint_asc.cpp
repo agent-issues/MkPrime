@@ -1,11 +1,13 @@
 #include "joint_asc.h"
 #include "mcmc_state.h"
+#include "het_bins.h"
 #include <Rcpp.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <memory>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -240,39 +242,33 @@ void lumped_jc_values(const JointMaskClasses& mc,
   }
 }
 
-// Bins of Beta(alpha, (k - 1) alpha), as compute_het_bins in
-// mcmc_likelihood.cpp but at real k. Cached: the qbeta and pbeta calls cost
-// more than the traversal they feed, and alpha changes only on its own move.
+// Bins of Beta(alpha, (k - 1) alpha) at real k. Cached: the qbeta and pbeta
+// calls cost more than the traversal they feed. Keyed on alpha too, as a
+// rejected beta_scale proposal or a set of tempered chains alternates values.
 const std::vector<double>& het_bins(double alpha, double k, int nBins) {
-  static double cacheAlpha = -1.0;
-  static int cacheBins = -1;
-  static std::map<double, std::vector<double>> cache;
-  if (alpha != cacheAlpha || nBins != cacheBins) {
-    cache.clear();
-    cacheAlpha = alpha;
-    cacheBins = nBins;
+  using Key = std::tuple<double, int, double>;
+  constexpr size_t kMaxAlphas = 4;
+  static std::map<Key, std::vector<double>> cache;
+  static std::vector<std::pair<double, int>> alphas;  // most recent last
+  const std::pair<double, int> ab(alpha, nBins);
+  auto seen = std::find(alphas.begin(), alphas.end(), ab);
+  if (seen == alphas.end()) {
+    if (alphas.size() == kMaxAlphas) {
+      const std::pair<double, int> old = alphas.front();
+      alphas.erase(alphas.begin());
+      cache.erase(cache.lower_bound(Key(old.first, old.second, -HUGE_VAL)),
+                  cache.upper_bound(Key(old.first, old.second, HUGE_VAL)));
+    }
+    alphas.push_back(ab);
+  } else {
+    std::rotate(seen, seen + 1, alphas.end());
   }
-  auto found = cache.find(k);
+  const Key key(alpha, nBins, k);
+  auto found = cache.find(key);
   if (found != cache.end()) return found->second;
   std::vector<double> bins(nBins);
-  const double a = alpha;
-  const double b = (k - 1.0) * alpha;
-  for (int i = 0; i < nBins; ++i) {
-    const double lo = R::qbeta((double)i / nBins, a, b, 1, 0);
-    const double hi = R::qbeta((double)(i + 1) / nBins, a, b, 1, 0);
-    if (hi - lo < 1e-15) {
-      bins[i] = 0.5 * (lo + hi);
-      continue;
-    }
-    const double pLo = R::pbeta(lo, a + 1.0, b, 1, 0);
-    const double pHi = R::pbeta(hi, a + 1.0, b, 1, 0);
-    const double denom = R::pbeta(hi, a, b, 1, 0) - R::pbeta(lo, a, b, 1, 0);
-    // A mean can round above 1, whose rate would overflow.
-    bins[i] = denom < 1e-300
-      ? 0.5 * (lo + hi)
-      : std::min(1.0, (a / (a + b)) * (pHi - pLo) / denom);
-  }
-  return cache.emplace(k, std::move(bins)).first->second;
+  mkp::het_beta_bins(alpha, k, nBins, bins.data());
+  return cache.emplace(key, std::move(bins)).first->second;
 }
 
 // F81 with one state ("the spike") at frequency beta and k - 1 at
@@ -286,6 +282,10 @@ void lumped_het_values(const JointMaskClasses& mc,
                        const NumericVector& rates, double betaScale,
                        int nBetaCat, const double* kVals, int nK, int nMask,
                        double* out, int outStride) {
+  if (nBetaCat < 1 || nBetaCat > mkp::kMaxBetaCat) {
+    Rcpp::stop("nBetaCat must be between 1 and %d (got %d).",
+               mkp::kMaxBetaCat, nBetaCat);
+  }
   const int nEdge = parent.size();
   const int nCat = rates.size();
   int total;
@@ -743,11 +743,22 @@ const JointAscTable& JointAscCache::table(const McmcData& data, int partIdx,
   auto same = [](const auto& a, const auto& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end());
   };
+  // Slots key on the data's address, which a new data object can reuse; a
+  // table must still have a row for every mask the partition reads.
+  const std::vector<int>& maskIds = data.partMaskTally[partIdx].ids;
+  auto covers = [&](const std::vector<int>& row) {
+    if (row.size() != data.missingMasks.size()) return false;
+    for (int id : maskIds) {
+      if (id < 0 || id >= (int)row.size() || row[id] < 0) return false;
+    }
+    return true;
+  };
   std::array<Slot, 2>& pair = slots_[cls];
   const int last = recent_[cls];
   for (int i : {last, 1 - last}) {
     const Slot& s = pair[i];
-    if (s.data == &data && s.table.K == data.kprimeTruncK &&
+    if (s.data == &data && covers(s.table.row) &&
+        s.table.K == data.kprimeTruncK &&
         s.betaScale == bs && same(parent, s.parent) &&
         same(child, s.child) && same(scaledEdge, s.edge) &&
         same(useRates, s.rates)) {
@@ -759,7 +770,8 @@ const JointAscTable& JointAscCache::table(const McmcData& data, int partIdx,
   std::shared_ptr<const JointLayout> layout;
   for (int i : {last, 1 - last}) {
     const std::shared_ptr<const JointLayout>& l = pair[i].layout;
-    if (l && l->data == &data && same(parent, l->parent) &&
+    if (l && l->data == &data && covers(l->row) &&
+        same(parent, l->parent) &&
         same(child, l->child)) {
       layout = l;
       break;
