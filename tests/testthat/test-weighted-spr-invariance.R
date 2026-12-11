@@ -13,6 +13,7 @@
 
 
 test_that("weighted_spr holds the prior at beta = 0", {
+  skip_slow_tests()
   nTip <- 6L
   nEdge <- 2L * nTip - 3L
   tipLabel <- paste0("t", seq_len(nTip))
