@@ -177,3 +177,28 @@ test_that("every run starts at the given rel_br_lengths (#508)", {
   )
   expect_equal(started[[2]], started[[1]])
 })
+
+test_that("rel_br_lengths on a polytomous tree reach the chains (#508)", {
+  fx <- .InitValuesFixture()
+  poly <- TreeTools::CollapseNode(fx$tree, fx$mkd$nTip + 2L)
+  rel <- seq_len(nrow(poly$edge))
+  captured <- NULL
+  local_mocked_bindings(
+    .RunMkPrimeSingleRun = function(mkd, model, mcmc, initialState, ...) {
+      captured <<- initialState
+      stop("captured")
+    }
+  )
+  mcmc <- MkPrimeMCMC(nIter = 20L, nRuns = 1L, autoTune = FALSE,
+                      minWarmup = 10L, maxWarmup = 10L,
+                      logFile = tempfile(fileext = ".log"),
+                      checkpointFile = tempfile(fileext = ".ckp"))
+  expect_error(suppressWarnings(
+    RunMkPrime(fx$mkd, poly, mcmc = mcmc,
+               initValues = list(rel_br_lengths = rel))
+  ), "captured")
+  started <- captured$chains[[1]]$rel_br_lengths
+  expect_length(started, nrow(captured$chains[[1]]$edge))
+  expect_equal(sum(started), 1)
+  expect_true(all(started > 0))
+})
