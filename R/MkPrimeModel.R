@@ -99,10 +99,8 @@
 #'   of states. This is the marginal distribution of one component of a
 #'   symmetric `Dirichlet(beta_scale, ..., beta_scale)`. See the
 #'   \strong{Q-matrix heterogeneity} section below for details.
-#' @param nBetaCat Integer from 1 to 16. Number of equal-probability Beta bins
-#'   for the heterogeneity discretisation. Default `4L`. Higher values increase
-#'   accuracy at the cost of compute time (scales linearly with `nBetaCat`).
-#'   Ignored when `qHeterogeneity = FALSE`.
+#' @param nBetaCat Integer from 1 to 16 giving the number of equal-probability
+#'   Beta bins in the heterogeneity discretisation.
 #' @param betaScaleShape,betaScaleRate Shape and rate for the Gamma prior
 #'   on `beta_scale` (the symmetric Dirichlet concentration parameter).
 #'   Defaults: shape = 1, rate = 1. Ignored when `qHeterogeneity = FALSE`.
@@ -384,8 +382,8 @@ MkPrimeModel <- function(
 }
 
 
-# Every C++ evaluator tests likelihoodMode with identical(), so any other
-# value silently runs sampled_k. NULL predates the field and means sampled_k.
+# Consumers test likelihoodMode with identical(..., "marginal_k"), so any
+# other value silently runs sampled_k. NULL predates the field.
 .CheckLikelihoodMode <- function(likelihoodMode, kPrimePrior, qHeterogeneity) {
   if (is.null(likelihoodMode)) {
     # Return:
@@ -423,9 +421,8 @@ MkPrimeModel <- function(
 }
 
 
-# The C++ evaluators keep the bins in fixed buffers of 16, and divide by
-# nBetaCat; checked whether or not qHeterogeneity is on, as the value reaches
-# C++ either way.
+# C++ keeps the bins in buffers of 16 and divides by nBetaCat; the value
+# reaches C++ whether or not qHeterogeneity is on.
 .CheckNBetaCat <- function(nBetaCat) {
   if (!(is.numeric(nBetaCat) && length(nBetaCat) == 1L &&
           is.finite(nBetaCat) && nBetaCat == round(nBetaCat) &&

@@ -24,6 +24,8 @@
 #'   \sum_k \pi(k) \Pr(V \mid k),}
 #' so the correction does not change with `kPrime`.
 #'
+#' Models with `qHeterogeneity = TRUE` are not supported, and raise an error.
+#'
 #' @references \insertAllCited{}
 #' @param tree A `phylo` object (from ape). Must be unrooted or rooted.
 #'   Its tip labels must be the taxa of `mkd`, in any order.
@@ -54,9 +56,6 @@
 #'   Default `TRUE`.
 #' @param model [MkPrimeModel()] object whose \eqn{k'} prior enters the
 #'   ascertainment correction of transformational characters.
-#'   Models with `qHeterogeneity = TRUE` are not supported: this function
-#'   evaluates the JC likelihood only, and aborts rather than return the
-#'   likelihood of a different model.
 #' @param p Numeric specifying the `p` of a geometric or empirical geometric
 #'   \eqn{k'} prior; `NULL` uses the mean of its prior in `model`.
 #' @param kprimeAlpha,kprimeBeta Numeric specifying the shape parameters of a
