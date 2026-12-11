@@ -21,9 +21,10 @@ Per simulation, matching the inference model term by term:
    `c = 0.5`), `rate_log_sd ~ Gamma(1, 1)`, tree length
    `~ Gamma(2, 2 / expSteps)` with `expSteps = 50` spread over edges by a
    flat Dirichlet, on a random topology that inference then holds fixed.
-2. `k_j` per character from the arm's prior, truncated to `[2, 30]` by
-   rejection, with `kprimeTruncK = 30` on the inference side (every k' prior is
-   truncated and renormalised; a `pmin()` clamp would not match, cf. #57):
+2. `k_j` per character from the arm's prior. Mk' priors are truncated to
+   `[2, 30]` by rejection, with `kprimeTruncK = 30` on the inference side
+   (every k' prior is truncated and renormalized; a `pmin()` clamp would not
+   match, cf. #57):
    - Mk' geometric: `2 + Geometric(p)`.
    - Mk' empirical-geometric: `N_obs + Geometric(p)`, `N_obs` from the packaged
      `empiricalNObs`, the pair redrawn together.
@@ -107,6 +108,7 @@ quick scale are reported as `EXEC_OK` not `PASS`/`FAIL` because
 power; quick-scale AD p-values mean nothing.
 `test-heavy-test-gates.R` runs two quick arms and checks that characters
 are simulated at their drawn `k` and that `p` and `k'` are ranked.
+`test-sbc-forward.R` checks the forward against the exact joint model.
 
 ### Full scale (Hamilton, 8 h walltime per arm)
 
@@ -179,8 +181,8 @@ qualitative signature of miscalibration; the AD p-value formalises it.
 
 **FAIL on `p` or `kPrime_sum` in an Mk' arm:** the `k'` prior, its
 hyperprior update, or the `k'` moves target the wrong distribution for that
-prior. Check first that the forward in `.drawKPrime()` still matches the
-inference prior (support, truncation); this harness family
+prior. Check first that the forward (`.drawKPrime()`, `.SimCharacters()`)
+still matches inference, and that `test-sbc-forward.R` passes; this harness family
 has had four forward/inference mismatches.
 
 **FAIL on `tree_length` or `rate_log_sd` in any arm:** shared

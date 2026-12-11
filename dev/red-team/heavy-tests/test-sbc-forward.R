@@ -4,7 +4,7 @@
 # recorded character from the joint Pr(K = k, y | V) = pi(k) L(y | k) / D.
 # Holding k' fixed, or the rate category, while redrawing must fail the gates.
 #
-# Run from the repository root (about a minute):
+# Run from the repository root (about five minutes):
 #   Rscript dev/red-team/heavy-tests/test-sbc-forward.R
 
 .Ok <- function(label, cond) {
@@ -31,7 +31,8 @@ for (e in as.list(parse(sbcR, keep.source = FALSE))) {
     eval(e, sbc)
   }
 }
-.Ok("sbc.R defines every forward helper", all(wanted %in% ls(sbc, all.names = TRUE)))
+defined <- ls(sbc, all.names = TRUE)
+.Ok("sbc.R defines every forward helper", all(wanted %in% defined))
 
 K <- sbc$K_MAX_PRIOR
 arms <- Filter(function(a) a$model == "Mkp", sbc$ALL_ARMS)
@@ -54,18 +55,17 @@ hp <- list(
   w / sum(w)
 }
 
-# Two tips at path length pathLen: Pr(V | k) has a closed form. A finite
-# length and widely spread categories let the category control fail.
-pathLen <- 1
+# On two tips Pr(V | k) depends strongly on k. A finite path length and widely
+# spread categories let the category control fail. Pr(V | k) comes from the
+# kernel inference uses for D, so the forward's JC convention is checked too.
 twoTip <- TreeTools::Preorder(ape::read.tree(text = "(a:0.5,b:0.5);"))
 rates <- MkPrime:::DiscreteLognormalRates(2.5, sbc$N_CAT)
-.PrVariable <- function(k, rate = rates) {
-  vapply(k, function(kk) {
-    mean((1 - 1 / kk) * (1 - exp(-kk * rate * pathLen / (kk - 1))))
-  }, double(1))
-}
+prVariable <- 1 - MkPrime:::lumped_const_probs(
+  twoTip$edge[, 1], twoTip$edge[, 2], twoTip$edge.length, 2L, rates,
+  matrix(0L, 2L, 1L), as.numeric(2:K)
+)[1, ]
 .Joint <- function(prior, p) {
-  w <- .Prior(prior, p) * .PrVariable(2:K)
+  w <- .Prior(prior, p) * prVariable
   # Return:
   w / sum(w)
 }
@@ -74,7 +74,9 @@ rates <- MkPrime:::DiscreteLognormalRates(2.5, sbc$N_CAT)
 # fewer than 5 draws are pooled so the asymptotic null holds.
 .ChisqP <- function(k, pmf) {
   observed <- tabulate(k, nbins = K)[2:K]
-  expected <- length(k) * pmf
+  if (any(observed[pmf == 0] > 0)) return(0)
+  observed <- observed[pmf > 0]
+  expected <- length(k) * pmf[pmf > 0]
   small <- expected < 5
   if (any(small)) {
     observed <- c(observed[!small], sum(observed[small]))
@@ -105,32 +107,38 @@ for (prior in names(arms)) {
   arm <- arms[[prior]]
   joint <- .Joint(prior, p)
   chars <- sbc$.SimCharacters(arm, twoTip, p, hp, rates, nChar)
-  .Ok(sprintf("%s: recorded characters all vary", prior),
-      all(chars$kObs == 2L))
-  .Ok(sprintf("%s: recorded k' lie in [2, K]", prior),
-      min(chars$kTrue) >= 2L && max(chars$kTrue) <= K)
-  .Ok(sprintf("%s: recorded k' follow the joint Pr(K, y | V)", prior),
-      .ChisqP(chars$kTrue, joint) > 1e-3)
-  .Ok(sprintf("%s: negative control, k' held fixed, fails", prior),
-      .ChisqP(sbc$.drawKPrime(arm, p, hp, nChar), joint) < 1e-10)
-  .Ok(sprintf("%s: negative control, category held fixed, fails", prior),
-      .ChisqP(.FixedCategory(arm, p, 3L * nChar), joint) < 1e-10)
+  kFixed <- sbc$.drawKPrime(arm, p, hp, nChar)
+  catFixed <- .FixedCategory(arm, p, 3L * nChar)
+  Label <- function(x) sprintf("%s: %s", prior, x)
+  .Ok(Label("recorded characters all vary"), all(chars$kObs == 2L))
+  .Ok(Label("recorded k' lie in [2, K]"), all(chars$kTrue %in% 2:K))
+  .Ok(Label("recorded k' follow the joint"), .ChisqP(chars$kTrue, joint) > 1e-3)
+  .Ok(Label("control fails: k' fixed"), .ChisqP(kFixed, joint) < 1e-10)
+  .Ok(Label("control fails: category fixed"), .ChisqP(catFixed, joint) < 1e-10)
 }
+
+# MkNT: k is data, so recorded k follow the clamped geometric, not the joint.
+armNames <- vapply(sbc$ALL_ARMS, `[[`, "", "name")
+mknt <- sbc$ALL_ARMS[[which(armNames == "MkNT_geometric")]]
+recordedK <- sbc$.SimCharacters(mknt, twoTip, p, hp, rates, nChar)$kTrue
+clamped <- c(stats::dgeom(0:17, p), stats::pgeom(17, p, lower.tail = FALSE))
+mkntPmf <- c(clamped, rep(0, K - 20L))
+.Ok("MkNT: recorded k follow the prior", .ChisqP(recordedK, mkntPmf) > 1e-3)
 
 # Low p puts most untruncated empirical_geometric mass above K.
 kLow <- sbc$.drawKPrime(arms$empirical_geometric, 0.005, hp, 1e5L)
+lowPrior <- .Prior("empirical_geometric", 0.005)
 .Ok("empirical_geometric at p = 0.005: no k' exceeds K", max(kLow) <= K)
-.Ok("empirical_geometric at p = 0.005: forward matches the truncated prior",
-    .ChisqP(kLow, .Prior("empirical_geometric", 0.005)) > 1e-3)
+.Ok("empirical_geometric at p = 0.005: matches truncated prior",
+    .ChisqP(kLow, lowPrior) > 1e-3)
 
 for (arm in sbc$ALL_ARMS) {
   args <- sbc$.InferenceModelArgs(arm, hp)
   if (arm$model == "Mkp") {
     model <- do.call(MkPrime::MkPrimeModel, args)
-    .Ok(sprintf("%s: inference truncates k' at the forward's K", arm$name),
-        identical(as.integer(model$kprimeTruncK), K))
+    truncK <- as.integer(model$kprimeTruncK)
+    .Ok(paste(arm$name, "inference truncates k' at K"), identical(truncK, K))
   } else {
-    .Ok(sprintf("%s: MkNT inference sets no k' truncation", arm$name),
-        is.null(args$kprimeTruncK))
+    .Ok(paste(arm$name, "sets no k' truncation"), is.null(args$kprimeTruncK))
   }
 }

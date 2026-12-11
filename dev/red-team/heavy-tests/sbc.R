@@ -23,9 +23,14 @@ suppressPackageStartupMessages({
   # array tasks corrupt each other's objects unless the tree is pre-built (#15).
   source("dev/red-team/heavy-tests/load-mkprime.R")
   LoadMkPrime(".")
-  source("dev/red-team/heavy-tests/kprime-viability/T-EG-C-forward.R")
   library(ape)
   library(TreeTools)
+})
+# Only .DrawKTrue: its file also defines near-namesakes of this file's helpers.
+.DrawKTrue <- local({
+  path <- "dev/red-team/heavy-tests/kprime-viability/T-EG-C-forward.R"
+  sys.source(path, envir = environment())
+  .DrawKTrue
 })
 
 # ----------------------------- CLI -----------------------------
@@ -123,7 +128,7 @@ if (!requireNamespace("goftest", quietly = TRUE)) {
 # parameterisation, so the forward and inferred priors agree.
 EXPSTEPS_FIXED <- 50         # treeLengthRate = TREE_SHAPE / EXPSTEPS_FIXED
 TREE_SHAPE     <- 2          # matches MkPrimeModel() default treeLengthShape
-# Every k' prior is truncated to [2, kprimeTruncK] and renormalised (#392,
+# Every k' prior is truncated to [2, kprimeTruncK] and renormalized (#392,
 # MARGINAL-K-TRUNC-001); the forward samples the same support, and inference
 # is given kprimeTruncK = K_MAX_PRIOR.
 K_MAX_PRIOR    <- 30L
@@ -237,12 +242,14 @@ N_CAT          <- 4L
 # recorded characters then follow Pr(K = k, y | V) = pi(k) L(y | k) / D
 # (src/joint_asc.h). Under MkNT k is data (knownStates), so it stays fixed and
 # only (category, data) are redrawn.
-.SimCharacters <- function(arm, tree, p, modelHp, rates, nChar,
-                           maxTries = 100000L) {
+.SimCharacters <- function(
+  arm, tree, p, modelHp, rates, nChar, maxTries = 100000L
+) {
   redrawK <- arm$model != "MkNT"
   kTrue <- .drawKPrime(arm, p, modelHp, nChar)
-  states <- matrix(NA_integer_, length(tree$tip.label), nChar,
-                   dimnames = list(tree$tip.label, NULL))
+  tips <- tree$tip.label
+  states <- matrix(NA_integer_, length(tips), nChar)
+  rownames(states) <- tips
   kObs <- integer(nChar)
   for (j in seq_len(nChar)) {
     for (attempt in seq_len(maxTries)) {
