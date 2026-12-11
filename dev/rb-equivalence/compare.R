@@ -26,6 +26,24 @@
 # 3 ERROR (the script itself failed: no verdict; the message is appended to
 # out/summary_errors.csv).
 
+# An uncaught error would exit 1, indistinguishable from a FAIL verdict
+# (agent-issues/MkPrime#519, RB-247): exit 3 and leave a record instead.
+options(error = function() {
+  msg <- gsub("\\s+", " ", geterrmessage())
+  cat(sprintf("\n[compare] ERROR (no verdict): %s\n", msg))
+  try({
+    outDir <- if (exists("opt")) opt$out_dir else "."
+    dir.create(outDir, showWarnings = FALSE, recursive = TRUE)
+    AppendCsv(data.frame(pid = get0("pid", ifnotfound = NA_character_),
+                         model = get0("model", ifnotfound = NA_character_),
+                         error = msg,
+                         timestamp = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+                         stringsAsFactors = FALSE),
+              file.path(outDir, "summary_errors.csv"))
+  }, silent = TRUE)
+  quit(status = 3L)
+})
+
 suppressPackageStartupMessages({
   library(ape)
   library(MkPrime)
@@ -63,20 +81,6 @@ opt$tolerance <- as.numeric(opt$tolerance)
 opt$alpha <- as.numeric(opt$alpha)
 opt$max_trees <- as.integer(opt$max_trees)
 
-# An uncaught error would exit 1, indistinguishable from a FAIL verdict
-# (agent-issues/MkPrime#519, RB-247): exit 3 and leave a record instead.
-options(error = function() {
-  msg <- gsub("\\s+", " ", geterrmessage())
-  cat(sprintf("\n[compare] ERROR (no verdict): %s\n", msg))
-  try({
-    dir.create(opt$out_dir, showWarnings = FALSE, recursive = TRUE)
-    AppendCsv(data.frame(pid = pid, model = model, error = msg,
-                         timestamp = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-                         stringsAsFactors = FALSE),
-              file.path(opt$out_dir, "summary_errors.csv"))
-  }, silent = TRUE)
-  quit(status = 3L)
-})
 
 # --- Load both rds ---------------------------------------------------------
 

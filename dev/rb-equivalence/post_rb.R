@@ -96,6 +96,7 @@ AssertRenderedRev(revPath)
 modelSpec <- RevModelSpec(readLines(revPath, warn = FALSE))
 longPath <- file.path(opt$rb_dir, sprintf("long_%s.Rev", model))
 rbSeed <- if (file.exists(longPath)) {
+  AssertRenderedRev(longPath)
   RevSeed(readLines(longPath, warn = FALSE))
 } else NA_integer_
 

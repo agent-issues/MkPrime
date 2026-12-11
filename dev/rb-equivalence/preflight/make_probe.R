@@ -63,6 +63,16 @@ write.nexus(trees, file = file.path(opt$out_dir, sprintf("trees_%s.nex", cell)))
 saveRDS(list(trees = trees, par = par),
         file.path(opt$out_dir, sprintf("sample_%s.rds", cell)))
 
+# coding="all" scores every column RB reads, but MkPrime drops columns that
+# are invariant after filtering; the "noAsc" comparison needs the same set.
+if (cellInfo$nNeoFinal != ncol(cellInfo$neoMatCanonical) ||
+    cellInfo$nTransFinal != ncol(cellInfo$transMatCanonical)) {
+  warning("Invariant columns were dropped by MkPrime (neo ", cellInfo$nNeoFinal,
+          "/", ncol(cellInfo$neoMatCanonical), ", trans ", cellInfo$nTransFinal,
+          "/", ncol(cellInfo$transMatCanonical), "): noAsc will include their ",
+          "RB likelihood and may FAIL spuriously.")
+}
+
 # --- The cell's own filtered data, copied next to the probe ----------------
 # Polymorphisms are already '?' here (SanitizePolymorphic), so the "_D"
 # variants below read the same files as the plain ones.

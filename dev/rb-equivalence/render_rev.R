@@ -99,7 +99,9 @@ subs <- list(
 for (k in names(subs)) {
   long <- gsub(sprintf("\\$\\{%s\\}", k), subs[[k]], long, perl = TRUE)
 }
-writeLines(long, file.path(opt$out_dir, sprintf("long_%s.Rev", model)))
+longPath <- file.path(opt$out_dir, sprintf("long_%s.Rev", model))
+writeLines(long, longPath)
+WriteRevHash(longPath)
 
 cat(sprintf(
   "[render_rev] Wrote %s/{%s.Rev, long_%s.Rev, trans_filtered.nex, neo_filtered.nex}\n",
