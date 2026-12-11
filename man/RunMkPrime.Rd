@@ -71,10 +71,8 @@ across classes. Layer 1 honours \code{"shape"} (per-class \code{rate_log_sd}) an
 Layer 2 will add \code{"brlens"} (per-class branch lengths under a shared
 topology). Tokens match case-insensitively with partial-prefix
 resolution (warns on prefix; errors on ambiguous prefix or unknown
-token with an \code{agrep}-driven "did you mean" suggestion). Silently
-coerced to \code{character(0)} with an info-level alert when \code{partition}
-is \code{NULL} or \code{nClasses == 1} so the AutoPart dispatcher can pass
-\code{unlink} uniformly across treatments.}
+token with an \code{agrep}-driven "did you mean" suggestion). Ignored, with
+a warning, when \code{partition} is \code{NULL} or \code{nClasses == 1}.}
 
 \item{verbosity}{Integer from \code{0} (silent) to \code{2} (tuning diagnostics)
 controlling console output for the duration of the call; see

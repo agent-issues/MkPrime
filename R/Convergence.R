@@ -76,7 +76,8 @@ ConvergenceDiagnostics <- function(posterior, trees = FALSE,
   # kPrime and log_likelihood are nuisance columns -- exclude from summary
   # min/max (M-098). Individual kPrime ESS/R-hat remain in the output for
   # display.
-  isConvParam <- .ConvergenceTier(names(ess)) == "gate"
+  isConvParam <- .ConvergenceTier(names(ess), posterior$mcmc$fixedCols) ==
+    "gate"
 
   # --- R-hat across runs ---
   rhat <- NULL
@@ -84,22 +85,25 @@ ConvergenceDiagnostics <- function(posterior, trees = FALSE,
 
   if (nRuns >= 2L && !is.null(posterior$per_run)) {
     rhat <- .ComputeRhat(pb$per_run, keyCols)
-    maxRhat <- .MaxOrNA(rhat[isConvParam[names(rhat) %in% names(ess)]])
+    maxRhat <- .MaxOrNA(rhat[isConvParam[names(rhat) %in% names(ess)]],
+                        dropNA = FALSE)
   }
 
   # --- Tree ESS ---
   if (isTRUE(frechetESS)) trees <- TRUE
   treeEss <- .ComputeTreeEss(pb, trees, frechet = isTRUE(frechetESS))
 
-  minEss <- .MinOrNA(ess[isConvParam])
+  # As in the stopping rule, a gate column that cannot be assessed blocks the
+  # verdict rather than leaving it.
+  minEss <- .MinOrNA(ess[isConvParam], dropNA = FALSE)
 
-  # A window in which every monitored scalar is constant is the signature of a
-  # stuck chain. Saying so is worth more than the NA it now reports, because
-  # the NA is easy to read as "diagnostic unavailable" rather than "the sampler
-  # did not move".
+  # A constant column is the signature of a stuck chain. Saying so is worth
+  # more than the NA it now reports, because the NA is easy to read as
+  # "diagnostic unavailable" rather than "the sampler did not move".
   if (is.na(minEss)) {
+    stuck <- names(ess)[isConvParam & is.na(ess)]
     cli::cli_warn(c(
-      "Convergence cannot be assessed: every monitored parameter is constant
+      "Convergence cannot be assessed: {.field {stuck}} {?is/are} constant
        over the retained samples.",
       i = "This is the signature of a stuck chain, not of convergence."
     ))
@@ -320,6 +324,29 @@ print.MkpDiagnostics <- function(x, ...) {
   list(streak = streak, stop = streak >= .kConvergenceStreak)
 }
 
+# Iterations the runs' logs reach, summed over runs. Rows would undercount
+# once a worker adapts its thin, which the parent does not see (#506).
+.LogIterations <- function(perRunSamples) {
+  # Return:
+  sum(vapply(perRunSamples, function(s) {
+    as.numeric(rownames(s)[nrow(s)])
+  }, numeric(1)))
+}
+
+# The criteria a convergence streak was earned under.
+.StreakCriteria <- function(mcmc) {
+  lapply(c(minEss = "minEss", maxRhat = "maxRhat", minTreeEss = "minTreeEss"),
+         function(criterion) as.numeric(mcmc[[criterion]]))
+}
+
+# The streak a resumed run carries on: one earned under other criteria, or
+# under unrecorded ones, does not count towards the new (#506).
+.ResumedStreak <- function(r, mcmc) {
+  if (!identical(r$streak_criteria, .StreakCriteria(mcmc))) return(0L)
+  # Return:
+  r$convStreak %||% 0L
+}
+
 
 #' Fingerprint of an unrooted topology
 #'
@@ -363,8 +390,25 @@ print.MkpDiagnostics <- function(x, ...) {
   # The parent may read at any moment, so it must never see a partial file.
   tmp <- paste0(verdictFile, ".tmp")
   saveRDS(verdict, tmp)
-  file.rename(tmp, verdictFile)
+  if (!suppressWarnings(file.rename(tmp, verdictFile))) {
+    # A stale verdict could read as met, so none is better.
+    unlink(c(tmp, verdictFile))
+  }
   invisible()
+}
+
+
+# Do serial runs meet `minTreeEss` together? The cross-run phase of
+# .RunSerialRuns() judges its scalars on the logs, which hold no trees. TRUE
+# where `minTreeEss` is unset, every run's tree ESS meets it, or the runs have
+# settled on one shared topology.
+.CrossRunTreesMet <- function(runs, mcmc, isStreaming = TRUE) {
+  if (is.null(mcmc$minTreeEss)) return(TRUE)
+  tree <- .ComputeTreeEssInLoop(runs, .FineTreesPerRun(mcmc$minTreeEss),
+                                isStreaming)
+  # Return:
+  identical(tree[["status"]], "agree") ||
+    isTRUE(tree[["ess"]] >= mcmc$minTreeEss)
 }
 
 
@@ -884,11 +928,19 @@ print.MkpDiagnostics <- function(x, ...) {
               frechet = frechet)
     })
     essMat <- do.call(rbind, chainRows)
-    # Minimum across runs -- conservative multi-chain estimate. `.MinOrNA`
-    # returns NA for an all-NA column (e.g. frechetCorrelationESS when
-    # frechet = FALSE) instead of `min()`'s "no non-missing arguments"
-    # warning plus an Inf that then needs mopping up.
-    apply(essMat, 2, .MinOrNA)
+    # A run on one topology has no pseudo-ESS, and must not leave the minimum
+    # to the runs that moved.
+    stuck <- which(is.na(essMat[, "medianPseudoESS"]))
+    if (length(stuck) > 0L) {
+      cli::cli_warn(c(
+        "Tree ESS cannot be assessed: run{?s} {stuck} {?has/have} no
+         pseudo-ESS, having sampled a single topology or too few trees.",
+        i = "One run cannot tell a stuck chain from a posterior concentrated
+             on one topology."
+      ))
+    }
+    # Minimum across runs -- conservative multi-chain estimate.
+    apply(essMat, 2, .MinOrNA, dropNA = FALSE)
   }, error = function(e) {
     cli::cli_warn("Tree ESS computation failed: {conditionMessage(e)}")
     NULL
