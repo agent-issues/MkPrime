@@ -337,8 +337,7 @@ test_that("serial runs on one shared topology converge (#195)", {
   expect_identical(alone$stop_reason, "single_topology")
   expect_true(any(grepl("nRuns", warns)))
 
-  # Convergence needs minTreeEss draws inside maxTime; valgrind's slowdown
-  # reaches maxTime first.
+  # Valgrind's slowdown reaches maxTime before minTreeEss draws accrue.
   skip_under_memcheck()
   allow_warning(both <- Run(nRuns = 2L), "single tree topology|maxWarmup")
   expect_identical(both$stop_reason, "converged")
