@@ -37,7 +37,9 @@ options(warn = 1L)  # print warnings as they happen; avoids spurious parser-erro
   if (is.na(script)) return(NA_character_)
   root <- dirname(dirname(dirname(normalizePath(script, mustWork = FALSE))))
   f <- file.path(root, ".sha")
-  if (file.exists(f)) trimws(readLines(f, n = 1L, warn = FALSE)) else NA_character_
+  sha <- if (file.exists(f)) trimws(readLines(f, n = 1L, warn = FALSE)) else character(0)
+  # An empty file (git failed where the redirect still created it) is no stamp.
+  if (length(sha) && nzchar(sha)) sha else NA_character_
 }
 .scriptSha <- .ScriptSha()
 
@@ -368,7 +370,8 @@ start_tree <- NJTree(pd, edgeLengths = TRUE)
 
 # Test hook: lets test_run_one_helpers.R run the script's top level, so that
 # definition order is exercised, without starting an MCMC (#499).
-if (identical(Sys.getenv("MKP_RUN_ONE_STOP_AFTER_PIN"), "1")) {
+if (identical(Sys.getenv("MKP_RUN_ONE_STOP_AFTER_PIN"), "1") &&
+    !nzchar(Sys.getenv("SLURM_JOB_ID"))) {  # sbatch inherits the login env
   cat(sprintf("PIN expSteps=%s script_sha=%s\n", .PIN$expSteps, .scriptSha))
   quit(save = "no", status = 0L)
 }

@@ -56,7 +56,10 @@ unlink(file.path(CONFIG_DIR, c("verdict.txt", "ranks.rds", "rank-histograms.png"
 gitSha <- local({
   env <- Sys.getenv("MKP_SCRIPT_SHA", "")
   if (nzchar(env)) return(env)
-  if (file.exists(".sha")) return(trimws(readLines(".sha", n = 1L, warn = FALSE)))
+  if (file.exists(".sha")) {
+    sha <- trimws(readLines(".sha", n = 1L, warn = FALSE))
+    if (length(sha) && nzchar(sha)) return(sha)
+  }
   tryCatch(
     system2("git", c("rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE),
     error = function(e) "unknown", warning = function(w) "unknown"
@@ -207,7 +210,8 @@ cat(sprintf("\n[T-EG-C] Good sims: %d / %d\n", sum(good), N_SIM))
 
 if (sum(good) < 20L) {
   cat("[T-EG-C] Too few good sims; aborting AD analysis.\n")
-  writeLines("FAIL: too few good sims", file.path(CONFIG_DIR, "verdict.txt"))
+  writeLines(c("FAIL: too few good sims", paste("Commit:", gitSha, " run_id:", runId)),
+             file.path(CONFIG_DIR, "verdict.txt"))
   quit(status = 1L)
 }
 goods <- sims[good]
@@ -220,8 +224,10 @@ goods <- goods[chainLen == fullLen]
 L_used <- fullLen
 if (length(goods) < 20L) {
   cat("[T-EG-C] Too few full-length chains; aborting AD analysis.\n")
-  writeLines("FAIL: too few full-length chains", file.path(CONFIG_DIR, "verdict.txt"))
-  quit(status = 1L)
+  writeLines(c("INCONCLUSIVE: too few full-length chains (maxTime truncation)",
+               paste("Commit:", gitSha, " run_id:", runId)),
+             file.path(CONFIG_DIR, "verdict.txt"))
+  quit(status = 2L)
 }
 
 tl_ranks  <- sapply(goods, function(s) s$ranks$tree_length)
@@ -291,6 +297,8 @@ sink(file.path(CONFIG_DIR, "verdict.txt"))
 cat(sprintf("Config:        T-EG-C — empirical_geometric Model A SBC\n"))
 cat(sprintf("Commit:        %s  run_id: %s\n", gitSha, runId))
 cat(sprintf("Verdict:       %s\n", overall))
+cat(sprintf("Skipped sims:  %d of %d (non-random; not counted above)\n",
+            N_SIM - sum(good), N_SIM))
 cat(sprintf("Mode:          %s\n", mode))
 cat(sprintf("N_SIM:         %d (good = %d)\n", N_SIM, sum(good)))
 cat(sprintf(

@@ -18,7 +18,7 @@ topology posterior. `tree_length` second-order only. Magnitude unquantified.
 driver fits; results from before it are not comparable, and `.CheckLikelihoodVersion`
 refuses a resume across it. Since #500 the arrays run `${SRC}/data-raw/hamilton/run_one.R`
 and each result records `script_sha` (from `${SRC}/.sha`, written at extract time) beside
-`build_sha`; earlier results ran an out-of-tree copy and record neither.
+`build_sha`; earlier results ran an out-of-tree copy and record no `script_sha`.
 
 ## NOT affected by issues #25 / #26
 

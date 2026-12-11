@@ -371,10 +371,12 @@ ok("result records the script's own sha",
 ## ---- .ScriptSha: a `.sha` at the source root, as a `git archive` leaves it ---
 root <- tempfile("src"); dir.create(file.path(root, "data-raw", "hamilton"),
                                     recursive = TRUE)
-fake <- file.path(root, "data-raw", "hamilton", "run_one.R"); file.create(fake)
+fake <- file.path(root, "data-raw", "hamilton", "run_one.R"); invisible(file.create(fake))
 ok("no .sha, no env var: NA", is.na(env$.ScriptSha(fake)))
 writeLines("deadbeef", file.path(root, ".sha"))
 ok("reads <root>/.sha", identical(env$.ScriptSha(fake), "deadbeef"))
+invisible(file.create(file.path(root, ".sha")))
+ok("an empty .sha is NA, not character(0)", is.na(env$.ScriptSha(fake)))
 
 ## ---- top level order (#499) --------------------------------------------------
 ## The lifted-by-name checks above cannot see that .PIN was computed before
