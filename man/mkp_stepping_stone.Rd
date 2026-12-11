@@ -87,10 +87,12 @@ estimate.
 }
 \details{
 Every stone runs for \code{warmup + nIter} iterations under the schedule \code{model}
-and \code{mcmc} specify, less the 2D joint proposals (which need a correlation
-this function does not adapt) and \code{gibbs_p_marginal} (which is not
-tempered), and with no weight adaptation. An estimate is therefore
-comparable only with others computed under the same \code{model} and \code{mcmc}.
+and \code{mcmc} specify, with the moves of any prior-only \code{\link[=MkPrimeExtension]{MkPrimeExtension()}},
+less the 2D joint proposals (which need a correlation this function does not
+adapt) and \code{gibbs_p_marginal} (which is not tempered), and with no weight
+adaptation. An estimate is therefore comparable only with others computed
+under the same \code{model} and \code{mcmc}. An extension's \code{log_prior} need not be
+normalised: the estimate is taken relative to the prior stone.
 One iteration performs one move, so a stone updates a parameter about
 \code{nIter} times the weight of the moves that change it; a large tree, whose
 many branch lengths share those weights, needs a correspondingly larger

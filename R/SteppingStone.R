@@ -52,10 +52,12 @@
 #'
 #' @details
 #' Every stone runs for `warmup + nIter` iterations under the schedule `model`
-#' and `mcmc` specify, less the 2D joint proposals (which need a correlation
-#' this function does not adapt) and `gibbs_p_marginal` (which is not
-#' tempered), and with no weight adaptation. An estimate is therefore
-#' comparable only with others computed under the same `model` and `mcmc`.
+#' and `mcmc` specify, with the moves of any prior-only [MkPrimeExtension()],
+#' less the 2D joint proposals (which need a correlation this function does not
+#' adapt) and `gibbs_p_marginal` (which is not tempered), and with no weight
+#' adaptation. An estimate is therefore comparable only with others computed
+#' under the same `model` and `mcmc`. An extension's `log_prior` need not be
+#' normalised: the estimate is taken relative to the prior stone.
 #' One iteration performs one move, so a stone updates a parameter about
 #' `nIter` times the weight of the moves that change it; a large tree, whose
 #' many branch lengths share those weights, needs a correspondingly larger
@@ -180,18 +182,10 @@ mkp_stepping_stone <- function(data, tree = NULL,
 
   starts <- .SteppingStoneStarts(tree, nRuns, fixTopology, mkd, model)
 
-  nEdge <- nrow(tree$edge)
-  nTrans <- sum(mkd$type == "transformational")
-  hasNeo <- any(mkd$type == "neomorphic")
-  # joint2d = FALSE: stepping-stone doesn't adapt rho, so joint moves
-  # would always run with rho = 0 (redundant with individual scale moves).
-  moves <- .BuildMoves(nEdge, nTrans, hasNeo, mcmc,
-                       fixTopology = fixTopology,
-                       kPrimePrior = model$kPrimePrior %||% "geometric",
-                       qHeterogeneity = isTRUE(model$qHeterogeneity),
-                       joint2d = FALSE,
-                       likelihoodMode = model$likelihoodMode %||% "sampled_k",
-                       rateNeoLive = .RateNeoLive(mkd))
+  moves <- .SteppingStoneMoves(
+    nrow(tree$edge), sum(mkd$type == "transformational"),
+    any(mkd$type == "neomorphic"), mcmc, model, fixTopology, .RateNeoLive(mkd)
+  )
   moveWeights <- vapply(moves, `[[`, numeric(1), "weight")
   names(moveWeights) <- vapply(moves, `[[`, character(1), "name")
   moveWeights <- moveWeights / sum(moveWeights)
@@ -258,6 +252,22 @@ mkp_stepping_stone <- function(data, tree = NULL,
 
   # Return:
   c(result, list(betas = betas))
+}
+
+
+# joint2d = FALSE: stepping-stone doesn't adapt rho, so joint moves would
+# always run with rho = 0 (redundant with individual scale moves).
+.SteppingStoneMoves <- function(nEdge, nTrans, hasNeo, mcmc, model,
+                                fixTopology, rateNeoLive) {
+  moves <- .BuildMoves(nEdge, nTrans, hasNeo, mcmc,
+                       fixTopology = fixTopology,
+                       kPrimePrior = model$kPrimePrior %||% "geometric",
+                       qHeterogeneity = isTRUE(model$qHeterogeneity),
+                       joint2d = FALSE,
+                       likelihoodMode = model$likelihoodMode %||% "sampled_k",
+                       rateNeoLive = rateNeoLive)
+  # Return:
+  .WithExtensionMoves(moves, model)
 }
 
 

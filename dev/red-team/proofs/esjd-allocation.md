@@ -618,9 +618,10 @@ default-on** (`gibbsSubtreeSwap = TRUE`, `R/MkPrimeMCMC.R:357`).
   geometric arm (`:4586–4596`), previously proven. Invariant (not
   reversible — sweep — which only matters for §1.2's spectral argument,
   not for correctness).
-- **`gibbs_p_marginal`**: exact by the standing proof
-  (`dev/red-team/proofs/marginal-k-gibbs-p.md`, referenced at
-  `src/mcmc.cpp:5197–5204`).
+- **`gibbs_p_marginal`**: exact by `dev/red-team/proofs/marginal-k-gibbs-p.md`
+  as revised for #511, which added the joint ascertainment term and the
+  requirement that the move fire whatever the cache holds (`do_move_impl`
+  case 35).
 - **`mh_logit_p`** (`:5176–5195`): logit-scale Bactrian with Jacobian
   $\log p'(1-p') - \log p(1-p)$ — correct.
 - **`joint_tl_*`** (`:5117–5137, 5384–5390`): multiplicative 2D with

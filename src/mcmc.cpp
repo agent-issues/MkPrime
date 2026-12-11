@@ -660,9 +660,8 @@ static double cpp_log_prior_partitioned(
         } else if (data.rateLogSdShape > 1.0) {
           return R_NegInf;
         }
-        // sd_c == 0, shape == 1: dgamma at 0 = rateLogSdRate; the density is
-        // finite and is added here. Consistent with the legacy boundary
-        // treatment in cpp_log_prior.
+        // sd_c == 0 with shape == 1 adds nothing, as cpp_log_prior treats the
+        // same boundary for sigma_0 (and as the R prior does).
       }
     }
   }
@@ -850,38 +849,44 @@ static inline bool joint_asc_on(const McmcData& data) {
   return data.codingType != 0 && data.transIdxGlobal.size() > 0;
 }
 
-// The joint ascertainment term of transformational partition partIdx
-// (joint_asc.h) at the tree (parent, child, edgeLen) under the state's rates
-// and hyperparameters `hyper`.
+// The joint ascertainment term (joint_asc.h) of transformational partition
+// partIdx at edge lengths edgeLen * classRate, with logPrior =
+// kprime_log_prior_table(data, hyper): a loop over partitions builds it once.
+static double trans_joint_asc_with(const McmcData& data, int partIdx,
+                                   const IntegerVector& parent,
+                                   const IntegerVector& child,
+                                   const NumericVector& edgeLen,
+                                   double classRate, double rateLogSd,
+                                   double rateNeo, double betaScale,
+                                   const std::vector<double>& logPrior,
+                                   JointAscCache* cache) {
+  const double transScale =
+    compute_partition_scales(rateNeo, data.nNeo, data.nTrans).trans;
+  NumericVector scaledEdge(edgeLen.size());
+  for (int i = 0; i < edgeLen.size(); ++i)
+    scaledEdge[i] = edgeLen[i] * classRate * transScale;
+  const NumericVector rates = rateLogSd > 0.0
+    ? cpp_acrv_rates(rateLogSd, data.nCat, data.acrvZ)
+    : NumericVector(1, 1.0);
+  // Return:
+  return trans_joint_asc_log(data, partIdx, parent, child, scaledEdge, rates,
+                             betaScale, logPrior, cache);
+}
+
+// The same under the state's parameters for partition partIdx. classRateNorm
+// is state_class_rate_norm(), which sums over every partition.
 static double partition_joint_asc(const McmcData& data, McmcState& state,
                                   int partIdx, const IntegerVector& parent,
                                   const IntegerVector& child,
                                   const NumericVector& edgeLen,
-                                  const KprimeHyper& hyper) {
-  const PartEvalParams pe = part_eval_params(
-    data, state, partIdx, state_class_rate_norm(data, state));
-  NumericVector el = edgeLen;
-  if (pe.classRate != 1.0) {
-    el = NumericVector(edgeLen.size());
-    for (int e = 0; e < edgeLen.size(); ++e)
-      el[e] = edgeLen[e] * pe.classRate;
-  }
+                                  const std::vector<double>& logPrior,
+                                  double classRateNorm) {
+  const PartEvalParams pe =
+    part_eval_params(data, state, partIdx, classRateNorm);
   // Return:
-  return trans_joint_asc(data, partIdx, parent, child, el, pe.rateLogSd,
-                         pe.rateNeo, state.betaScale, hyper,
-                         &state.clWs.joint);
-}
-
-// The same at the state's own tree.
-static double state_joint_asc(const McmcData& data, McmcState& state,
-                              int partIdx, const KprimeHyper& hyper) {
-  const int nEdge = state.relBrLengths.size();
-  NumericVector edgeLen(nEdge);
-  for (int i = 0; i < nEdge; ++i)
-    edgeLen[i] = state.treeLength * state.relBrLengths[i];
-  // Return:
-  return partition_joint_asc(data, state, partIdx, state.parent, state.child,
-                             edgeLen, hyper);
+  return trans_joint_asc_with(data, partIdx, parent, child, edgeLen,
+                              pe.classRate, pe.rateLogSd, pe.rateNeo,
+                              state.betaScale, logPrior, &state.clWs.joint);
 }
 
 // The joint ascertainment terms of all transformational partitions, summed,
@@ -891,11 +896,14 @@ static double joint_asc_at(const McmcData& data, McmcState& state,
                            const IntegerVector& child,
                            const NumericVector& edgeLen) {
   if (!joint_asc_on(data)) return 0.0;
+  const double classRateNorm = state_class_rate_norm(data, state);
+  const std::vector<double> logPrior =
+    kprime_log_prior_table(data, state_hyper(state));
   double J = 0.0;
   for (int pi = 0; pi < (int)data.parts.size(); ++pi) {
     if (data.parts[pi].type != 1) continue;
     J += partition_joint_asc(data, state, pi, parent, child, edgeLen,
-                             state_hyper(state));
+                             logPrior, classRateNorm);
   }
   // Return:
   return J;
@@ -908,11 +916,21 @@ static double joint_asc_shift(const McmcData& data, McmcState& state,
                               std::vector<double>* partShift = nullptr) {
   if (partShift) partShift->assign(data.parts.size(), 0.0);
   if (!joint_asc_on(data)) return 0.0;
+  const int nEdge = state.relBrLengths.size();
+  NumericVector edgeLen(nEdge);
+  for (int i = 0; i < nEdge; ++i)
+    edgeLen[i] = state.treeLength * state.relBrLengths[i];
+  const double classRateNorm = state_class_rate_norm(data, state);
+  const std::vector<double> priorFrom = kprime_log_prior_table(data, from);
+  const std::vector<double> priorTo = kprime_log_prior_table(data, to);
   double total = 0.0;
   for (int pi = 0; pi < (int)data.parts.size(); ++pi) {
     if (data.parts[pi].type != 1) continue;
-    const double d = state_joint_asc(data, state, pi, from) -
-      state_joint_asc(data, state, pi, to);
+    const double d =
+      partition_joint_asc(data, state, pi, state.parent, state.child, edgeLen,
+                          priorFrom, classRateNorm) -
+      partition_joint_asc(data, state, pi, state.parent, state.child, edgeLen,
+                          priorTo, classRateNorm);
     if (partShift) (*partShift)[pi] = d;
     total += d;
   }
@@ -941,6 +959,12 @@ void fill_partition_cache(SEXP dataPtr, SEXP statePtr) {
   if (state->usePartitioned && state->classW.size() != data->nClasses) {
     Rcpp::stop("Partitioned state has %d classes but its data has %d.",
                (int)state->classW.size(), data->nClasses);
+  }
+  // An extension sees one rate_log_sd, one rate scale and unscaled edge
+  // lengths (extension_view), which describe unlinked classes only in part.
+  if (data->extLik && class_params_free(*state)) {
+    Rcpp::stop("An extension likelihood cannot be used with unlinked "
+               "partition classes; set `unlink = character(0)`.");
   }
   int nParts = (int)data->parts.size();
   int nEdge  = state->relBrLengths.size();
@@ -3756,6 +3780,14 @@ static inline bool valid_scalar(const McmcState* state, int paramIdx) {
     paramIdx < kNScalarParams + static_cast<int>(state->extParams.size());
 }
 
+// Under the pooled hyperprior sigma_1 = tau * z_1 and the prior sits on tau
+// and z, so the scalar that mirrors sigma_1 has no prior term: a move on it
+// alone would sample sigma_1 apart from tau * z_1, under a flat prior (#521).
+static inline bool mirrors_pooled_sigma(const McmcState* state, int paramIdx) {
+  return state->useHyperpriorOnSigma && valid_scalar(state, paramIdx) &&
+    !is_ext_scalar(paramIdx) && kScalarParams[paramIdx].mirrorsClass0;
+}
+
 static double get_scalar(const McmcState* state, int paramIdx) {
   if (!valid_scalar(state, paramIdx)) return 0.0;
   if (is_ext_scalar(paramIdx)) return state->extParams[paramIdx - kNScalarParams];
@@ -3877,7 +3909,7 @@ static bool slice_scalar_impl(McmcData* data, McmcState* state,
                                int* nExpansionsOut = nullptr) {
   // The slice target holds the core likelihood only, while an extension
   // likelihood (#441) may read any scalar: refuse slice moves beside one.
-  if (data->extLik) {
+  if (data->extLik || mirrors_pooled_sigma(state, paramIdx)) {
     return false;
   }
   double x0 = get_scalar(state, paramIdx);
@@ -4936,11 +4968,13 @@ double cpp_log_likelihood_marginal(
   auto jointAsc = [&]() {
     double J = 0.0;
     if (data.codingType == 0) return J;
+    const std::vector<double> logPrior =
+      kprime_log_prior_table(data, state_hyper(state));
     for (int pi = 0; pi < nParts; ++pi) {
       if (data.parts[pi].type != 1) continue;
-      J += trans_joint_asc(data, pi, parent, child, edgeLen, rateLogSd,
-                           rateNeo, state.betaScale, state_hyper(state),
-                           ws ? &ws->joint : nullptr);
+      J += trans_joint_asc_with(data, pi, parent, child, edgeLen, 1.0,
+                                rateLogSd, rateNeo, state.betaScale, logPrior,
+                                ws ? &ws->joint : nullptr);
     }
     // Return:
     return J;
@@ -5357,8 +5391,8 @@ static bool block_kprime_shift_impl(McmcData* data, McmcState* state,
 //              p-update for the marginal_k geometric arm: imputes latent u_i
 //              from the cached per-(char,k') weights, proposes p* from the
 //              untruncated conjugate Beta, accepts with the truncation-
-//              normaliser ratio. Like case 30, a p-only move that PRESERVES
-//              the charLL cache. Derivation + math-prover verification:
+//              normaliser and joint-ascertainment ratios. Like case 30, a
+//              p-only move that PRESERVES the charLL cache. Derivation:
 //              dev/red-team/proofs/marginal-k-gibbs-p.md)
 //
 // M-065: NNI/SPR now call _impl versions directly with parent/child vectors.
@@ -5394,6 +5428,13 @@ static bool do_move_impl(McmcData* data, McmcState* state,
   if (data->extLik &&
       (moveType == 10 || moveType == 11 || moveType == 12 ||
        moveType == 13 || moveType == 14 || moveType == 15)) {
+    return false;
+  }
+
+  // Cases 2 and 21 scale rate_log_sd too (mirrors_pooled_sigma).
+  if (state->useHyperpriorOnSigma &&
+      (moveType == 2 || moveType == 21 ||
+       (moveType == 40 && mirrors_pooled_sigma(state, charIdx)))) {
     return false;
   }
 
@@ -5699,41 +5740,12 @@ static bool do_move_impl(McmcData* data, McmcState* state,
       logHastings = std::log(mult);
       break;
     }
-    case 9: { // gibbs_p — conjugate Beta draw, acceptance = 1
-      // Full conditional, were p to enter only the prior on k' and p itself:
-      // p | k' ~ Beta(a + nTrans, b + sum(k'_i - 2)). The joint
-      // ascertainment term (joint_asc.h) also depends on p.
-      // Empirical-geometric breaks conjugacy: p enters the prior via the
-      // convolution, so the full conditional is no longer Beta.  Reject
-      // any misrouted call rather than silently producing wrong samples.
-      if (data->kPriorEmpiricalGeometric) return false;
-      // MARGINAL-K-TRUNC-001: the plain geometric prior is now truncated at K,
-      // whose normaliser Z(p) = 1 - (1-p)^(K-1) is p-dependent, so the p
-      // full-conditional is likewise non-Beta. p is sampled via case 30
-      // (mh_logit_p) instead; reject any misrouted gibbs_p call. (logseries / beta_geometric carry no scalar
-      // p and never schedule gibbs_p, so the plain geometric is the only arm
-      // that can reach here past the empirical guard above.)
-      {
-        const bool isPlainGeom = !data->kPriorLogseries &&
-                                 !data->kPriorBetaGeometric &&
-                                 !data->kPriorEmpiricalGeometric;
-        if (isPlainGeom) return false;
-      }
-      int nTrans = (int)data->transIdxGlobal.size();
-      if (nTrans == 0) return false;  // no transformational chars: skip
-      double sumU = 0.0;
-      for (int i = 0; i < nTrans; ++i) {
-        int gi = data->transIdxGlobal[i];
-        sumU += static_cast<double>(state->kPrime[gi] - 2);
-      }
-      double shape1 = data->kprimeHyperA + nTrans;
-      double shape2 = data->kprimeHyperB + sumU;
-      state->p = R::rbeta(shape1, shape2);
-      // Recompute prior (p changed; likelihood unchanged)
-      state->logPrior = compute_log_prior(*data, *state);
-      state->logLik = state->logLik;  // unchanged
-      return true;  // Gibbs: always accept
-    }
+    case 9:  // gibbs_p: refused on every arm, and scheduled by none (#511).
+      // No arm has a Beta full conditional for p: the geometric prior's
+      // truncation normaliser, the empirical prior's convolution and the joint
+      // ascertainment term each depend on p, and logseries and beta_geometric
+      // carry no p. Cases 30 and 35 move p.
+      return false;
     case 10: { // gibbs_spr — M-085
       return gibbs_spr_impl(data, state, beta);
     }
@@ -5868,11 +5880,10 @@ static bool do_move_impl(McmcData* data, McmcState* state,
       // p-update for the marginal_k geometric arm. Self-contained (does its own
       // accept/reject and returns), like the Gibbs cases — it does NOT fall
       // through to the generic MH machinery, because the accept ratio is the
-      // truncation-normaliser ratio Σ_i[logZ_i(p) − logZ_i(p*)] times the
-      // support indicator ∏_i 1{u_i < S_i(p*)}, not the marginal-LL ratio.
-      // Derivation + math-prover verification + numerical
-      // invariance check: dev/red-team/proofs/marginal-k-gibbs-p.md and
-      // dev/red-team/numerical/gibbs-p-identity-check.R.
+      // truncation-normaliser ratio Σ_i[logZ_i(p) − logZ_i(p*)], times the
+      // joint-ascertainment ratio, times the support indicator
+      // ∏_i 1{u_i < S_i(p*)}, not the marginal-LL ratio.
+      // Derivation: dev/red-team/proofs/marginal-k-gibbs-p.md.
       if (!data->marginalK) return false;
       // The kernel targets the beta = 1 conditional: imputing u needs the
       // marginal as a mixture over k', which L^beta is not for 0 < beta < 1.
@@ -5887,9 +5898,11 @@ static bool do_move_impl(McmcData* data, McmcState* state,
       }
       const int nTrans = (int)data->transIdxGlobal.size();
       if (nTrans == 0) return false;
-      // Precondition: a WARM cache (raw per-(char,k') LLs against the committed
-      // tree/rates). If a preceding non-p move left it cold, skip this iteration
-      // and let mh_logit_p (case 30) move p; never impute from a stale cache.
+      // Imputation reads raw per-(char,k') LLs against the committed tree and
+      // rates. Refill a cold cache rather than skip: whether the last other
+      // move left it cold depends on p, through that move's acceptance, and a
+      // skip decided by it does not preserve the target (#511).
+      if (!state->charLLCacheReady) compute_full_loglik(*data, *state);
       if (!state->charLLCacheReady ||
           (int)state->charLLNCand.size() != nTrans ||
           (int)state->charLLCache.size() != nTrans * kMaxKprimeCand)
@@ -5970,7 +5983,8 @@ static bool do_move_impl(McmcData* data, McmcState* state,
       const double pStar  = R::rbeta(shape1, shape2);
       if (!(pStar > 0.0 && pStar < 1.0)) return false;  // boundary draw → reject
 
-      // --- Accept ratio: log α = Σ_i[ logZ_i(oldP) − logZ_i(pStar) ].
+      // --- Accept ratio: log α = Σ_i[ logZ_i(oldP) − logZ_i(pStar) ]
+      //     + A(oldP) − A(pStar), A the joint-ascertainment term.
       const double log1mPstar = std::log1p(-pStar);
       // Z = 1 − (1−p)^(K−1), shared across all trans chars.
       const double sumLogZ_old =
@@ -6624,9 +6638,10 @@ static bool do_move_impl(McmcData* data, McmcState* state,
   // Marginal-k: on rejection of a non-30 move, the cache contents are
   // stale (they were filled against the proposed parent/child/edgeLen).
   // Invalidate so the next marginal eval rebuilds against the rolled-
-  // back state. For case 30 (p-only) the tree is unchanged, and any refill
-  // at the proposed p stored p-independent raw LLs over a support that
-  // covers the current p, so leave it valid.
+  // back state. For case 30 (p-only) the tree is unchanged, so any refill at
+  // the proposed p stored raw LLs, which do not depend on p, and leaves the
+  // cache valid; a reader whose support at the current p runs past the stored
+  // candidates refills (marginal_support_at_p returns -1).
   //
   // FU-3 Tier 2 mirrors charLLCacheReady on rejection: any subtree CLs
   // written during partial-CL evaluation (FU-3b future work) are
