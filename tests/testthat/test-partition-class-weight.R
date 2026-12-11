@@ -154,3 +154,48 @@ test_that("dirichlet_class_w_alpha, not beta_simplex, sets the class-weight step
   expect_gt(adapted$dirichlet_class_w_alpha, 7)
   expect_identical(adapted$beta_simplex, 10)
 })
+
+
+# The one test of case 32's Hastings term (#517). At beta = 0 the
+# target is the Dirichlet(alpha) prior, so each class weight is
+# Beta(alpha, 2 alpha); exact starting draws test pi K^n = pi directly.
+test_that("dirichlet_simplex_class_w holds the class_w prior at beta = 0", {
+  skip_under_memcheck()
+  set.seed(517)
+  nTip <- 9L
+  mat <- matrix(sample.int(3, nTip * 30, TRUE) - 1L, nTip,
+                dimnames = list(paste0("t", seq_len(nTip)), NULL))
+  pd <- MatrixToPhyDat(mat)
+  mkd <- MkPrimeData(pd)
+  tree <- Preorder(NJTree(pd, edgeLengths = TRUE))
+  tree$edge.length <- pmax(tree$edge.length, 0.05)
+  partition <- rep(1:3, length.out = mkd$nChar)
+  mkd$partitions <- .BuildPartitions(mkd, partition = partition)
+  alpha <- 0.5
+  model <- .FinalizeModel(MkPrimeModel(classRateConcentration = alpha),
+                          tree, mkd)
+  st <- .InitState(tree, mkd, model)
+  dataPtr <- .InitMcmcData(mkd, model)
+  nCharPerClass <- tabulate(partition, 3L)
+
+  w <- vapply(seq_len(400), function(r) {
+    g <- rgamma(3, alpha)
+    classW <- g / sum(g)
+    statePtr <- init_mcmc_state(
+      st$tree$edge[, 1L], st$tree$edge[, 2L], st$rel_br_lengths,
+      st$tree_length, st$rate_loss, 0.3, st$rate_neo %||% 1, st$p %||% 0.5,
+      as.integer(st$kPrime), 0, 0,
+      classRateLogSd = c(0.3, 0.6, 0.9), classW = classW,
+      classRate = classW * mkd$nChar / nCharPerClass,
+      nCharPerClass = nCharPerClass)
+    # Sets logPrior, which init_mcmc_state left at 0.
+    fill_partition_cache(dataPtr, statePtr)
+    for (i in 1:30) {
+      do_move_cpp(dataPtr, statePtr, 32L, 0L, 10, 1, 3L, 0)
+    }
+    get_mcmc_state(statePtr)$classW[1:2]
+  }, double(2))
+  p <- c(ks.test(w[1, ], "pbeta", alpha, 2 * alpha)$p.value,
+         ks.test(w[2, ], "pbeta", alpha, 2 * alpha)$p.value)
+  expect_true(all(p > 1e-4), info = paste(signif(p, 2), collapse = ", "))
+})

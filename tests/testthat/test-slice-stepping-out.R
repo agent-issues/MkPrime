@@ -42,6 +42,7 @@ test_that("narrow slice_scalar holds the rate_log_sd prior at beta = 0", {
 })
 
 test_that("narrow slice_kprime_hyper holds the beta_geometric prior", {
+  skip_slow_tests()
   skip_under_memcheck()
   fx <- SliceFixture("beta_geometric")
   trans <- which(fx$mkd$type == "transformational")
@@ -78,5 +79,56 @@ test_that("narrow slice_kprime_hyper holds the beta_geometric prior", {
   }, numeric(1))
   # alpha + beta ~ Gamma(2, 1).
   p <- ks.test(exp(s), "pgamma", 2)$p.value
+  expect_gt(p, 1e-4, label = paste("KS p =", signif(p, 2)))
+})
+
+# #516: at beta = 0 the test above cannot see a sampler that ignores beta, and
+# its 4 x 3 likelihood is nearly flat in sigma. Here the data pull sigma well
+# away from its prior, and at beta = 0.3 the tempered target, exact on a grid
+# in u = log(sigma), differs from both the prior and the posterior.
+test_that("slice_scalar targets the tempered rate_log_sd posterior", {
+  skip_under_memcheck()
+  set.seed(516)
+  nTip <- 12L
+  mat <- cbind(matrix(sample.int(2, nTip * 25, TRUE) - 1L, nTip),
+               matrix(sample.int(3, nTip * 25, TRUE) - 1L, nTip))
+  dimnames(mat) <- list(paste0("t", seq_len(nTip)), NULL)
+  pd <- MatrixToPhyDat(mat)
+  mkd <- MkPrimeData(pd)
+  tree <- Preorder(NJTree(pd, edgeLengths = TRUE))
+  tree$edge.length <- pmax(tree$edge.length, 0.05)
+  model <- MkPrime:::.FinalizeModel(MkPrimeModel(), tree, mkd)
+  base <- MkPrime:::.InitState(tree, mkd, model)
+  dataPtr <- MkPrime:::.InitMcmcData(mkd, model)
+  Chain <- function(sd) {
+    state <- base
+    state$rate_log_sd <- sd
+    state$log_prior <- MkPrime:::LogPrior(state, model, mkd)
+    statePtr <- MkPrime:::.InitMcmcChain(state)
+    # Recomputes logLik at this sd, which the slice height reads.
+    MkPrime:::fill_partition_cache(dataPtr, statePtr)
+    MkPrime:::allocate_cl_workspace(dataPtr, statePtr)
+    statePtr
+  }
+
+  beta <- 0.3
+  # The likelihood is NaN beyond sigma ~ 39, where the prior mass is ~e^-39.
+  u <- seq(-4, 3.5, length.out = 1000)
+  logLik <- vapply(exp(u), function(sd) get_mcmc_state(Chain(sd))$logLik, 0)
+  logTarget <- dgamma(exp(u), model$rateLogSdShape, model$rateLogSdRate,
+                      log = TRUE) + u + beta * logLik
+  cdf <- cumsum(exp(logTarget - max(logTarget)))
+  cdf <- cdf / cdf[length(cdf)]
+
+  x <- vapply(seq_len(150), function(r) {
+    statePtr <- Chain(exp(approx(cdf, u, runif(1), ties = "ordered",
+                                 rule = 2)$y))
+    for (i in 1:20) {
+      MkPrime:::do_move_cpp(dataPtr, statePtr, 19L, 2L, 1, 0.5, 1L, beta)
+    }
+    get_mcmc_state(statePtr)$rateLogSd
+  }, numeric(1))
+  p <- ks.test(log(x), approxfun(u, cdf, yleft = 0, yright = 1,
+                                 ties = "ordered"))$p.value
   expect_gt(p, 1e-4, label = paste("KS p =", signif(p, 2)))
 })

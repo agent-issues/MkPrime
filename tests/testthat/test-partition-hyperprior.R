@@ -426,21 +426,9 @@ test_that("(F) prior-only MCMC marginals match HN(1) for τ and each z_c", {
     classZ         = classZ
   )
 
-  # Seed the LL/prior so the first MH step has something to compare.
-  # The legacy `s$state$log_prior` was computed under the single-σ Gamma
-  # prior, but `init_mcmc_state` has now activated the pooled hyperprior
-  # → stale baseline biases the first MH ratio. Refresh logPrior on the
-  # state pointer to match the partitioned prior at the current (τ, z).
+  # `s$state$log_prior` holds the single-σ Gamma prior; fill_partition_cache
+  # recomputes logPrior under the pooled hyperprior at the current (τ, z).
   fill_partition_cache(s$dataPtr, statePtr)
-  lp_init <- eval_log_prior_partitioned_cpp(
-    s$dataPtr, statePtr,
-    classRateLogSd = classRLS, classW = class_w, classRate = classRate,
-    etaNeo = 1.0,
-    useHyperpriorOnSigma = TRUE, hyperTau = hyperTau, classZ = classZ
-  )
-  # No setter for logPrior — do_move_impl reads state->logPrior on every
-  # call and refreshes it on every acceptance. After ~10 accepted moves
-  # the stale init has washed out; a longer burn-in absorbs the rest.
 
   # Hand-rolled MH loop with beta = 0 (likelihood ignored). Cycle:
   # case 31 on each class (z_c), case 33 on τ. Tuning factor ≈ 1 keeps
@@ -503,13 +491,9 @@ test_that("(F) prior-only MCMC marginals match HN(1) for τ and each z_c", {
   hnMean <- sqrt(2 / pi)
   hnSd   <- sqrt(1 - 2 / pi)
 
-  # KS would fail this chain not because the marginal is wrong but
-  # because Bactrian multiplicative moves under-sample the near-zero tail
-  # in 6000 draws — a well-known artefact of multiplicative scale moves
-  # on half-normal targets. The moments converge cleanly; the small tail
-  # only fills in at higher sample counts. Use a moment-based check that
-  # detects gross-distribution bugs (wrong scale, wrong shape, biased mean)
-  # without flaking on tail under-sampling.
+  # KS assumes independent draws, and successive states of one chain are
+  # autocorrelated, so it would reject a correct kernel. Loose moment bands
+  # still catch a dropped Hastings term in case 31 or 34.
 
   meanTol <- 0.15  # ±15% of HN(1) mean
   sdTol   <- 0.20  # ±20% of HN(1) sd
