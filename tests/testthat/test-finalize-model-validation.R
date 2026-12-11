@@ -33,14 +33,45 @@ test_that("finalisation rejects a prior that conditions on kObs", {
   # Models saved before the field was retired.
   model$priorVariant <- "unconditional"
   expect_no_error(.Finalize(model))
-  for (arm in c("logseries", "beta_geometric")) {
-    model <- MkPrimeModel(kPrimePrior = arm, expSteps = 1)
-    model$priorVariant <- "conditional"
-    expect_no_error(.Finalize(model))
-  }
+  model <- MkPrimeModel(kPrimePrior = "logseries", expSteps = 1)
+  model$priorVariant <- "conditional"
+  expect_no_warning(.Finalize(model))
+  # beta_geometric's saved "conditional" prior was on k' - kObs; it is now on
+  # k' - 2 (#512).
+  model <- MkPrimeModel(kPrimePrior = "beta_geometric", expSteps = 1)
+  model$priorVariant <- "conditional"
+  expect_warning(.Finalize(model), "k' - 2")
   model <- MkPrimeModel(kPrimePrior = "empirical_geometric", expSteps = 1)
   model$priorVariant <- "conditional"
   expect_error(.Finalize(model), "priorVariant")
+})
+
+test_that("finalisation checks likelihoodMode and nBetaCat (#512, #515)", {
+  for (bad in list("marginal", "Marginal_k", NA_character_, 1,
+                   c("sampled_k", "marginal_k"))) {
+    model <- MkPrimeModel(kPrimePrior = "geometric", expSteps = 1)
+    model$likelihoodMode <- bad
+    expect_error(.Finalize(model), "likelihoodMode")
+  }
+  model <- MkPrimeModel(kPrimePrior = "logseries", expSteps = 1)
+  model$likelihoodMode <- "marginal_k"
+  expect_error(.Finalize(model), "geometric")
+  model <- MkPrimeModel(qHeterogeneity = TRUE, expSteps = 1)
+  model$kPrimePrior <- "geometric"
+  model$likelihoodMode <- "marginal_k"
+  expect_error(.Finalize(model), "qHeterogeneity")
+  # Models saved before the field existed run sampled_k.
+  model <- MkPrimeModel(kPrimePrior = "geometric", expSteps = 1)
+  model$likelihoodMode <- NULL
+  expect_no_error(.Finalize(model))
+  model$likelihoodMode <- "marginal_k"
+  expect_identical(.Finalize(model)$likelihoodMode, "marginal_k")
+
+  model <- MkPrimeModel(expSteps = 1)
+  model$nBetaCat <- 0L
+  expect_error(.Finalize(model), "nBetaCat")
+  model$nBetaCat <- 8
+  expect_identical(.Finalize(model)$nBetaCat, 8L)
 })
 
 test_that("finalisation checks kprimeTruncK and empiricalNObs", {

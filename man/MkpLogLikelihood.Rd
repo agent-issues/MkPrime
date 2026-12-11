@@ -81,7 +81,8 @@ its \eqn{k'}. Its ascertainment correction therefore averages over that
 prior, given by \code{model}, \code{p}, \code{kprimeAlpha} and \code{kprimeBeta}:
 \deqn{\Pr(k', y \mid V) = \pi(k') \Pr(y \mid k') /
   \sum_k \pi(k) \Pr(V \mid k),}
-so the correction does not change with \code{kPrime}.
+so the correction does not change with \code{kPrime}. \code{model} may not use
+\code{qHeterogeneity}.
 }
 \references{
 \insertAllCited{}

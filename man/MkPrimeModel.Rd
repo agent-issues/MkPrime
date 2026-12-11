@@ -116,10 +116,8 @@ of states. This is the marginal distribution of one component of a
 symmetric \code{Dirichlet(beta_scale, ..., beta_scale)}. See the
 \strong{Q-matrix heterogeneity} section below for details.}
 
-\item{nBetaCat}{Integer. Number of equal-probability Beta bins for the
-heterogeneity discretisation. Default \code{4L}. Higher values increase
-accuracy at the cost of compute time (scales linearly with \code{nBetaCat}).
-Ignored when \code{qHeterogeneity = FALSE}.}
+\item{nBetaCat}{Integer from 1 to 16 giving the number of equal-probability
+Beta bins in the heterogeneity discretization.}
 
 \item{betaScaleShape, betaScaleRate}{Shape and rate for the Gamma prior
 on \code{beta_scale} (the symmetric Dirichlet concentration parameter).

@@ -17,6 +17,7 @@
 #include "ascertainment.h"
 #include "mkn_rates.h"
 #include "edge_shifts.h"
+#include "het_bins.h"
 #include <cmath>
 #include <limits>
 #include <cstring>
@@ -1907,30 +1908,9 @@ static double pruning_mkn_acrv_flat(
 //   μ = 1 / (1 − Σ π_j²)
 // ---------------------------------------------------------------------------
 
-// Discretize Beta(alpha, (k-1)*alpha) into nBins equal-probability bins.
-// bins must point to nBins doubles.
+// See mkp::het_beta_bins (het_bins.h).
 static void compute_het_bins(double alpha, int k, int nBins, double* bins) {
-  double a = alpha;
-  double b = (k - 1.0) * alpha;
-  for (int i = 0; i < nBins; ++i) {
-    double lo = R::qbeta((double)i / nBins, a, b, 1, 0);
-    double hi = R::qbeta((double)(i + 1) / nBins, a, b, 1, 0);
-    // Guard: degenerate bin (lo ≈ hi) at extreme alpha.
-    // Use midpoint as the bin representative; falls back to 1/k for large α.
-    if (hi - lo < 1e-15) {
-      bins[i] = 0.5 * (lo + hi);
-      continue;
-    }
-    double p_lo = R::pbeta(lo, a + 1.0, b, 1, 0);
-    double p_hi = R::pbeta(hi, a + 1.0, b, 1, 0);
-    double denom = R::pbeta(hi, a, b, 1, 0) - R::pbeta(lo, a, b, 1, 0);
-    if (denom < 1e-300) {
-      bins[i] = 0.5 * (lo + hi);
-    } else {
-      // A mean can round above 1, whose rate would overflow.
-      bins[i] = std::min(1.0, (a / (a + b)) * (p_hi - p_lo) / denom);
-    }
-  }
+  mkp::het_beta_bins(alpha, k, nBins, bins);
 }
 
 
@@ -2641,7 +2621,7 @@ std::vector<double> asc_probs_masked(
   NumericVector rootFreqs = neo ? mkn_stationary(rateLoss)
                                 : NumericVector(kStates, 1.0 / kStates);
   if (data.qHeterogeneity) {
-    double hetBins[16];
+    double hetBins[mkp::kMaxBetaCat];
     compute_het_bins(betaScale, kStates, data.nBetaCat, hetBins);
     // The het singleton term is not implemented (het_singleton_site_prob).
     het_constant_site_probs(parent, child, edgeLen, nTip, kStates,
@@ -2721,7 +2701,7 @@ double cpp_partition_log_likelihood(
   // M-052: precompute Het bins for this partition's k if needed.
   // Stack-allocated for small B (typically 4).
   int nBC = data.nBetaCat;
-  double hetBins[16];  // max nBetaCat we'd ever use
+  double hetBins[mkp::kMaxBetaCat];
   // We'll compute bins lazily below when needed.
 
   if (part.type == 0) {
@@ -2959,7 +2939,7 @@ double cpp_partition_log_likelihood(
       }
 
       if (useHet) {
-        double hetBinsSub[16];
+        double hetBinsSub[mkp::kMaxBetaCat];
         compute_het_bins(betaScale, kp0, nBC, hetBinsSub);
         if (!useAcrv) rates = NumericVector(1, 1.0);
         if (wsOk) {
@@ -3056,7 +3036,7 @@ double cpp_partition_log_likelihood(
         double subLl;
 
         if (useHet) {
-          double hetBinsSub[16];
+          double hetBinsSub[mkp::kMaxBetaCat];
           compute_het_bins(betaScale, kp, nBC, hetBinsSub);
           if (!useAcrv) rates = NumericVector(1, 1.0);
           if (wsOk) {
@@ -3248,6 +3228,11 @@ static SEXP prepare_mcmc_data_impl(
     bool   kPriorEmpiricalGeometric, NumericVector empLogBody,
     int    empTailStartK, double empTailDecay, double empLogTailStartP,
     bool   marginalK) {
+  // Every het path keeps its bins in a double[kMaxBetaCat] buffer.
+  if (nBetaCat < 1 || nBetaCat > mkp::kMaxBetaCat) {
+    Rcpp::stop("nBetaCat must be between 1 and %d (got %d).",
+               mkp::kMaxBetaCat, nBetaCat);
+  }
   McmcData* d = new McmcData();
   d->hasNeo = hasNeo;
   d->nCat = nCat;
