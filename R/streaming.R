@@ -685,6 +685,9 @@ ReadMkLog <- function(logFile) {
   # One read: the torn-tail check and the parse must see the same bytes, or a
   # writer appending between them leaves a half-row looking complete.
   bytes <- readBin(logFile, "raw", file.size(logFile))
+  # A crashed node can leave NUL-filled blocks; nothing after one is a row.
+  nul <- which(bytes == as.raw(0L))
+  if (length(nul)) bytes <- bytes[seq_len(nul[1L] - 1L)]
   txt <- rawToChar(bytes)
   lines <- sub("\r$", "", strsplit(txt, "\n", fixed = TRUE)[[1]])
   torn <- length(bytes) > 0L && bytes[length(bytes)] != as.raw(10L)

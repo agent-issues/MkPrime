@@ -18,3 +18,10 @@ test_that(".DropTornTrees removes NULLs with a warning", {
   expect_length(out, 1L)
   expect_silent(.DropTornTrees(trees[1]))
 })
+
+test_that("ReadMkLog stops at a NUL-filled tail", {
+  f <- withr::local_tempfile(fileext = ".log")
+  writeBin(c(charToRaw("Sample\ta\n10\t1\n20\t2\n"), as.raw(c(0, 0, 0))), f)
+  expect_silent(m <- ReadMkLog(f))
+  expect_identical(rownames(m), c("10", "20"))
+})

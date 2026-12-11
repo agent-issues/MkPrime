@@ -193,7 +193,7 @@
   if (!is.null(cancelFile) && file.exists(cancelFile)) {
     return(if (isTRUE(procAlive)) "running" else "cancelled")
   }
-  if (!is.null(.MkDoneReason(logDir))) return("done")
+  if (!is.null(.MkDoneReason(logDir))) return("cancelled")
   if (isFALSE(procAlive)) return("failed")
   "running"
 }
@@ -595,12 +595,15 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
         } else {
           rv$status <- "error"
           shiny::showNotification(
-            paste0("Prior run ended with an error; no checkpoint to resume from.\n",
-                   rv$errorMsg),
+            paste0(if (haveCp) {
+              "Prior run ended with an error that resuming would repeat.\n"
+            } else {
+              "Prior run ended with an error; no checkpoint to resume from.\n"
+            }, rv$errorMsg),
             type = "error", duration = 15)
         }
 
-      } else if (file.exists(job$cancelFile)) {
+      } else if (cancelled) {
         # ---- Cancelled -------------------------------------------------------
         if (.PidIsAlive(job$pid)) {
           rv$status <- "stopping"

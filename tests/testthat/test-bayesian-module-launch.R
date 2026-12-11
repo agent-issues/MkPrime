@@ -90,3 +90,10 @@ test_that("deterministic resume errors are recognised", {
     "Resumed move set differs from the one this checkpoint was written with."))
   expect_false(.IsDeterministicError("cannot allocate vector of size 2 Gb"))
 })
+
+test_that(".MkJobStatus keeps a cancelled run cancelled without its cancel file", {
+  logDir <- withr::local_tempdir()
+  writeLines("cancelled", file.path(logDir, "mkp_done.signal"))
+  expect_identical(.MkJobStatus(logDir, file.path(logDir, "gone"), FALSE),
+                   "cancelled")
+})
