@@ -21,24 +21,24 @@ Per simulation, matching the inference model term by term:
    `c = 0.5`), `rate_log_sd ~ Gamma(1, 1)`, tree length
    `~ Gamma(2, 2 / expSteps)` with `expSteps = 50` spread over edges by a
    flat Dirichlet, on a random topology that inference then holds fixed.
-2. `k_j` per character from the arm's prior, before any data exist:
-   - Mk' geometric: `2 + Geometric(p)` truncated to `[2, 30]` by rejection,
-     with `kprimeTruncK = 30` on the inference side (the prior is truncated and
-     renormalised; a `pmin()` clamp would not match, cf. #57).
+2. `k_j` per character from the arm's prior, truncated to `[2, 30]` by
+   rejection, with `kprimeTruncK = 30` on the inference side (every k' prior is
+   truncated and renormalised; a `pmin()` clamp would not match, cf. #57):
+   - Mk' geometric: `2 + Geometric(p)`.
    - Mk' empirical-geometric: `N_obs + Geometric(p)`, `N_obs` from the packaged
-     `empiricalNObs`, untruncated like the inference convolution.
-   - Mk' logseries: `P(k) ∝ c^k / k` on `k ≥ 2`.
+     `empiricalNObs`, the pair redrawn together.
+   - Mk' logseries: `P(k) ∝ c^k / k`.
    - MkNT: `k` is pinned per character through `knownStates = kTrue`, so it is
      data rather than a parameter; the arm's prior merely supplies it.
    The Mk' arms draw from Model A, the only k' prior.
 3. Each character is simulated under JC(`k_j`) at a rate multiplier from one
    of `nCat = 4` equiprobable discretised-lognormal categories
-   (`DiscreteLognormalRates(rate_log_sd, 4)`), and `(category, data)` are
-   redrawn together, with `k_j` held fixed, until the character is variable.
-   That matches `coding = "variable"`: given `k`, inference divides the
-   category-averaged likelihood by the category-averaged probability of
-   variability (a ratio of sums over categories), and sums over `k'` outside
-   that ratio.
+   (`DiscreteLognormalRates(rate_log_sd, 4)`). An invariant draw is discarded,
+   matching `coding = "variable"`:
+   - Mk': the whole `(k'_j, category, data)` triple is redrawn, so recorded
+     characters follow the joint `Pr(K = k, y | V) = π(k) L(y | k) / D`,
+     `D = Σ_j π(j) Pr(V | j)` (`src/joint_asc.h`).
+   - MkNT: `k_j` is data, so only `(category, data)` are redrawn.
 
 The earlier design simulated every character at `k = 2` and dropped
 invariant characters, so `kObs ≡ 2`, Models A and B coincided and `p` and
@@ -73,8 +73,8 @@ parameter (e.g. topology summary) from dragging the whole arm down.
 |-----|-------|-------|-----------|
 | `MkNT_geometric` | MkNT | geometric | `tree_length`, `rate_log_sd` |
 | `Mkp_geometric` | Mk' | geometric (truncated at 30) | + `p`, `kPrime_sum` |
-| `Mkp_empirical_geometric` | Mk' | empirical_geometric | + `p`, `kPrime_sum` |
-| `Mkp_logseries` | Mk' | logseries (`c` fixed) | + `kPrime_sum` |
+| `Mkp_empirical_geometric` | Mk' | empirical_geometric (truncated at 30) | + `p`, `kPrime_sum` |
+| `Mkp_logseries` | Mk' | logseries (`c` fixed; truncated at 30) | + `kPrime_sum` |
 | `MkNT_logseries` | MkNT | logseries | `tree_length`, `rate_log_sd` |
 
 All five are expected to PASS under a correct sampler. There is no
@@ -85,12 +85,6 @@ data and is not SBC-calibratable.
 parameters its rank is uniform too. Being discrete, its ties are broken
 uniformly at random (as are all ranks), which keeps the rank
 Uniform{0, …, L} under correct inference.
-
-**Residual mismatch.** The `k'` sampler never proposes beyond
-`kObs + 255` (`kMaxKprimeCand`), while the empirical-geometric and logseries
-priors are untruncated. The forward cannot match a cap that depends on
-`kObs`; the lost mass `P(k' > kObs + 255)` is negligible except for
-empirical-geometric simulations with `p` below about 0.01.
 
 **Topology rank is intentionally excluded** from the rank histogram
 test. Talts et al.'s rank-uniformity is for continuous parameters;
