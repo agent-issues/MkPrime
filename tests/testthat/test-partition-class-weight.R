@@ -178,6 +178,7 @@ test_that("dirichlet_simplex_class_w holds the class_w prior at beta = 0", {
   dataPtr <- .InitMcmcData(mkd, model)
   nCharPerClass <- tabulate(partition, 3L)
 
+  # Exact starting draws would pass a kernel that never moves.
   w <- vapply(seq_len(400), function(r) {
     g <- rgamma(3, alpha)
     classW <- g / sum(g)
@@ -190,11 +191,12 @@ test_that("dirichlet_simplex_class_w holds the class_w prior at beta = 0", {
       nCharPerClass = nCharPerClass)
     # Sets logPrior, which init_mcmc_state left at 0.
     fill_partition_cache(dataPtr, statePtr)
-    for (i in 1:30) {
+    accepted <- vapply(1:30, function(i) {
       do_move_cpp(dataPtr, statePtr, 32L, 0L, 10, 1, 3L, 0)
-    }
-    get_mcmc_state(statePtr)$classW[1:2]
-  }, double(2))
+    }, logical(1))
+    c(get_mcmc_state(statePtr)$classW[1:2], sum(accepted))
+  }, double(3))
+  expect_gt(sum(w[3, ]) / (400 * 30), 0.1)
   p <- c(ks.test(w[1, ], "pbeta", alpha, 2 * alpha)$p.value,
          ks.test(w[2, ], "pbeta", alpha, 2 * alpha)$p.value)
   expect_true(all(p > 1e-4), info = paste(signif(p, 2), collapse = ", "))

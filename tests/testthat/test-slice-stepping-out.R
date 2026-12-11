@@ -120,14 +120,18 @@ test_that("slice_scalar targets the tempered rate_log_sd posterior", {
   cdf <- cumsum(exp(logTarget - max(logTarget)))
   cdf <- cdf / cdf[length(cdf)]
 
-  x <- vapply(seq_len(150), function(r) {
-    statePtr <- Chain(exp(approx(cdf, u, runif(1), ties = "ordered",
-                                 rule = 2)$y))
+  # Exact starting draws would pass a kernel that never moves.
+  res <- vapply(seq_len(150), function(r) {
+    start <- exp(approx(cdf, u, runif(1), ties = "ordered", rule = 2)$y)
+    statePtr <- Chain(start)
     for (i in 1:20) {
       MkPrime:::do_move_cpp(dataPtr, statePtr, 19L, 2L, 1, 0.5, 1L, beta)
     }
-    get_mcmc_state(statePtr)$rateLogSd
-  }, numeric(1))
+    end <- get_mcmc_state(statePtr)$rateLogSd
+    c(end, end != start)
+  }, numeric(2))
+  expect_gt(sum(res[2, ]), 140)
+  x <- res[1, ]
   p <- ks.test(log(x), approxfun(u, cdf, yleft = 0, yright = 1,
                                  ties = "ordered"))$p.value
   expect_gt(p, 1e-4, label = paste("KS p =", signif(p, 2)))

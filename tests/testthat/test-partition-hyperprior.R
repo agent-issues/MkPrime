@@ -431,7 +431,7 @@ test_that("(F) prior-only MCMC marginals match HN(1) for τ and each z_c", {
   fill_partition_cache(s$dataPtr, statePtr)
 
   # Hand-rolled MH loop with beta = 0 (likelihood ignored). Cycle:
-  # case 31 on each class (z_c), case 33 on τ. Tuning factor ≈ 1 keeps
+  # case 31 on each class (z_c), case 34 on τ. Tuning factor ≈ 1 keeps
   # the proposal scale near the prior scale.
   set.seed(20260527L)
   nDraw  <- 6000L
