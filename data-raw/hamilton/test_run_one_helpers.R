@@ -364,4 +364,56 @@ ok("result records the resolved tree-length prior",
    identical(readRDS(file.path(env$out_dir, "mkp_t01_r01.rds"))$tree_length_prior,
              pin))
 
+## ---- call order ------------------------------------------------------------
+## Top level runs in file order, so nothing is hoisted: a helper used before its
+## `<-` line halts every arm at startup (#499). The lifted-definition checks
+## above cannot see this. For each top-level expression, every name the file
+## defines at top level must already be bound -- transitively through the bodies
+## of helpers a top-level expression calls.
+.UseBeforeDefine <- function(exprs) {
+  isDef <- function(e) is.call(e) && identical(as.character(e[[1L]]), "<-") &&
+    is.name(e[[2L]])
+  defName <- function(e) as.character(e[[2L]])
+  defined <- unique(vapply(Filter(isDef, as.list(exprs)), defName, ""))
+  bodies  <- list()
+  for (e in exprs) {
+    if (isDef(e) && is.call(e[[3L]]) &&
+        identical(e[[3L]][[1L]], as.name("function"))) {
+      bodies[[defName(e)]] <- e[[3L]][[3L]]
+    }
+  }
+  bound <- character(0L)
+  bad   <- character(0L)
+  for (e in exprs) {
+    rhs <- if (isDef(e)) e[[3L]] else e
+    isFn <- is.call(rhs) && identical(rhs[[1L]], as.name("function"))
+    if (!isFn) {
+      todo <- intersect(all.names(rhs), defined)
+      seen <- character(0L)
+      while (length(todo)) {
+        nm <- todo[[1L]]
+        todo <- todo[-1L]
+        if (nm %in% seen) next
+        seen <- c(seen, nm)
+        if (!nm %in% bound) {
+          bad <- c(bad, sprintf("%s used before it is defined (in `%s`)", nm,
+                                substr(paste(deparse(e), collapse = " "), 1L, 60L)))
+        }
+        if (!is.null(bodies[[nm]])) {
+          todo <- c(todo, intersect(all.names(bodies[[nm]]), defined))
+        }
+      }
+    }
+    if (isDef(e)) bound <- c(bound, defName(e))
+  }
+  unique(bad)
+}
+bad <- .UseBeforeDefine(src)
+if (length(bad)) cat(bad, sep = "\n")
+ok("run_one.R binds every helper before top-level code uses it",
+   length(bad) == 0L)
+## The checker must itself catch the #499 shape.
+ok("call-order check flags a use before its definition",
+   length(.UseBeforeDefine(parse(text = "x <- f(1)\nf <- function(a) a"))) == 1L)
+
 cat("\nALL CHECKS PASSED\n")
