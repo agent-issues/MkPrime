@@ -17,10 +17,14 @@
 # parameter and for CID to the pooled median tree, GateParam() (R/gate.R)
 # checks each sampler's own convergence, cross-sampler rank-normalised R-hat,
 # and a standardised mean-difference test (family-wise `alpha`); a cell that
-# could miss a `tolerance`-SD shift is UNDERPOWERED, not PASS. Per-source tree
-# ESS is reported only.
+# could miss a `tolerance`-SD shift is UNDERPOWERED, not PASS. CID to the
+# median is gated like a scalar (own ESS > --target-ess and R-hat <
+# --target-rhat, so tree convergence does gate); the Frechet tree ESS per
+# source is reported only.
 # Writes one row per (param) to out/summary.csv and one row per (source)
-# to out/summary_tree.csv. Exit status: 0 PASS, 1 FAIL, 2 UNDERPOWERED.
+# to out/summary_tree.csv. Exit status: 0 PASS, 1 FAIL, 2 UNDERPOWERED,
+# 3 ERROR (the script itself failed: no verdict; the message is appended to
+# out/summary_errors.csv).
 
 suppressPackageStartupMessages({
   library(ape)
@@ -59,6 +63,21 @@ opt$tolerance <- as.numeric(opt$tolerance)
 opt$alpha <- as.numeric(opt$alpha)
 opt$max_trees <- as.integer(opt$max_trees)
 
+# An uncaught error would exit 1, indistinguishable from a FAIL verdict
+# (agent-issues/MkPrime#519, RB-247): exit 3 and leave a record instead.
+options(error = function() {
+  msg <- gsub("\\s+", " ", geterrmessage())
+  cat(sprintf("\n[compare] ERROR (no verdict): %s\n", msg))
+  try({
+    dir.create(opt$out_dir, showWarnings = FALSE, recursive = TRUE)
+    AppendCsv(data.frame(pid = pid, model = model, error = msg,
+                         timestamp = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+                         stringsAsFactors = FALSE),
+              file.path(opt$out_dir, "summary_errors.csv"))
+  }, silent = TRUE)
+  quit(status = 3L)
+})
+
 # --- Load both rds ---------------------------------------------------------
 
 mk_path <- file.path(opt$out_dir, sprintf("mkprime_%s_%s.rds", pid, model))
@@ -95,17 +114,12 @@ if (!identical(mk$cell_info, rb$cell_info)) {
        "were not fed the same data/k/taxa for this cell (agent-issues/MkPrime#214).")
 }
 
-# agent-issues/MkPrime#215 (RB-107): a template edit must invalidate a
-# previously-rendered rb_*.rds even though nothing here recomputes mtimes.
-mkTH <- mk$provenance$templateHash
-rbTH <- rb$provenance$templateHash
-if (is.na(mkTH) || is.na(rbTH)) {
-  warning("templateHash unavailable on one or both rds (older run, or no ",
-          "git checkout at run time) -- cannot verify the Rev templates ",
-          "haven't drifted since this cell was rendered.")
-} else if (!identical(mkTH, rbTH)) {
-  stop("templateHash mismatch between mkprime and rb rds -- the RB templates ",
-       "changed between the two runs (agent-issues/MkPrime#215); rerun both.")
+# agent-issues/MkPrime#519 (RB-243): the mkprime rds must come from the
+# MkPrime build installed now. (The rendered Rev's hash is checked at
+# render -> post_rb time, RB-244.)
+CheckProvenance(mk$provenance)
+if (is.na(rb$provenance$revHash %||% NA_character_)) {
+  warning("rb rds has no revHash -- the Rev script RB ran is unverified.")
 }
 
 # agent-issues/MkPrime#215: a resumed MkPrime run's wall_ratio is not
@@ -212,6 +226,7 @@ rows <- data.frame(
   wall_ratio = (mk$wall_to_target %||% NA_real_) / wallRbEst,
   cellinfo_hash = cellinfo_hash,
   mkp_git_sha = mk$provenance$gitSha %||% NA_character_,
+  mkprime_sha = mk$provenance$mkprimeSha %||% NA_character_,
   mkp_resumed = isTRUE(mk$resumed),
   stringsAsFactors = FALSE
 )

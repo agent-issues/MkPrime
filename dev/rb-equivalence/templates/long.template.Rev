@@ -1,7 +1,7 @@
 # Driver wrapper: read split data, source the model block, set monitors,
 # run MCMC with srMaxTime as the only stopping rule.
 # Substitutions performed by render_rev.R:
-#   ${PID}, ${MODEL}, ${NEO_PATH}, ${TRANS_PATH}, ${TARGET_ESS}, ${MAX_TIME_SEC}
+#   ${PID}, ${MODEL}, ${NEO_PATH}, ${TRANS_PATH}, ${TARGET_ESS}, ${MAX_TIME_SEC}, ${SEED}
 # NEO_PATH/TRANS_PATH always point at render_rev.R's own
 # {neo,trans}_filtered.nex, already restricted to the taxa the two source
 # splits have in common (agent-issues/MkPrime#214, RB-119) -- so
@@ -18,7 +18,7 @@
 # in compare.R; if a cell hasn't converged, increase MAX_TIME and resume.
 
 print("RB cell starting: pid=${PID} model=${MODEL} at", time("year"), time("day"), time("seconds") / 60 / 60)
-seed(0)
+seed(${SEED})
 
 neo <- readDiscreteCharacterData("${NEO_PATH}")
 trans <- readDiscreteCharacterData("${TRANS_PATH}")

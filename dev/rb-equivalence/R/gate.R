@@ -100,6 +100,30 @@ MeanShiftTest <- function(mkChains, rbChains, logScale = FALSE,
        underpowered = !is.finite(mdd) || mdd > tolerance)
 }
 
+#' Gate row for a parameter that never moves in either sampler (e.g. CID to
+#' the median is identically 0 when every sampled tree is the median), where
+#' R-hat, ESS and the pooled SD are all undefined. Identical constants are a
+#' PASS (nothing to disagree about); different constants are a FAIL.
+#' `NULL` if any draw varies, so the usual gate applies
+#' (agent-issues/MkPrime#519, RB-247).
+ConstantParam <- function(mkChains, rbChains, logScale = FALSE) {
+  mkDraws <- unlist(mkChains)
+  rbDraws <- unlist(rbChains)
+  isConst <- function(x) length(x) > 0L && all(is.finite(x)) && all(x == x[[1]])
+  if (!isConst(mkDraws) || !isConst(rbDraws)) return(NULL)
+  same <- mkDraws[[1]] == rbDraws[[1]]
+  data.frame(
+    mkp_rhat = NA_real_, mkp_ess = NA_real_, rb_rhat = NA_real_,
+    rb_ess = NA_real_, cross_rhat = NA_real_,
+    scale = if (logScale) "log" else "raw",
+    delta_sd = if (same) 0 else Inf, z = if (same) 0 else Inf,
+    z_crit = NA_real_, mdd_sd = NA_real_, tolerance_sd = NA_real_,
+    verdict = if (same) "PASS" else "FAIL",
+    reasons = if (same) "" else "mean_shift",
+    stringsAsFactors = FALSE
+  )
+}
+
 #' Full gate for one parameter.
 #'
 #' In order: each sampler's own convergence (on all its post-burn-in draws),
@@ -113,6 +137,8 @@ MeanShiftTest <- function(mkChains, rbChains, logScale = FALSE,
 GateParam <- function(mkChains, rbChains, targetRhat, targetEss,
                       logScale = FALSE, alpha = 0.05, nTests = 1L,
                       tolerance = 0.25) {
+  constant <- ConstantParam(mkChains, rbChains, logScale)
+  if (!is.null(constant)) return(constant)
   mkConv <- SamplerConvergence(mkChains, targetRhat, targetEss)
   rbConv <- SamplerConvergence(rbChains, targetRhat, targetEss)
   nCommon <- min(lengths(c(mkChains, rbChains)))

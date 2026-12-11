@@ -54,7 +54,7 @@ echo "[smoke] MkPrime wall: $((SECONDS - t0))s"
 
 echo "[smoke] === RB ==="
 Rscript $REPO/render_rev.R $PID $MODEL \
-  --ess=$TARGET_ESS --max-time=$MAX_TIME \
+  --ess=$TARGET_ESS --max-time=$MAX_TIME --seed=${SEED:-0} \
   --neo-path=$NEOTRANS/inst/projects/project${PID}.neo.nex \
   --trans-path=$NEOTRANS/inst/projects/project${PID}.trans.nex \
   --out-dir=$CELL --cellinfo-dir=$OUT

@@ -209,3 +209,29 @@ test_that("WriteFilteredNexus preserves a taxon subset and row order", {
   expect_identical(rownames(back), c("C", "A"))
   expect_identical(strip_symbols(back), strip_symbols(subset))
 })
+
+test_that("RevHash tracks the rendered script's content (RB-244)", {
+  f <- tempfile(fileext = ".Rev")
+  writeLines("a <- 1", f)
+  h <- RevHash(f)
+  expect_false(is.na(h))
+  expect_true(is.na(RevHash(file.path(tempdir(), "absent.Rev"))))
+  WriteRevHash(f)
+  expect_identical(AssertRenderedRev(f), h)
+  writeLines("a <- 2", f)
+  expect_error(AssertRenderedRev(f), "changed since render_rev.R")
+  expect_error(AssertRenderedRev(tempfile(fileext = ".Rev")), "No ")
+})
+
+test_that("CheckProvenance refuses a stale library, warns on missing (RB-243)", {
+  expect_error(CheckProvenance(list(mkprimeSha = "aaa"), "bbb"), "SHA mismatch")
+  expect_silent(CheckProvenance(list(mkprimeSha = "aaa"), "aaa"))
+  expect_warning(CheckProvenance(list(mkprimeSha = NA_character_), "aaa"),
+                 "unavailable")
+  expect_warning(CheckProvenance(list(), NA_character_), "unavailable")
+})
+
+test_that("RevSeed reads the wrapper's seed (RB-248)", {
+  expect_identical(RevSeed(c("print(1)", "seed(42)")), 42L)
+  expect_true(is.na(RevSeed("print(1)")))
+})

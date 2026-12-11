@@ -91,7 +91,13 @@ rhat <- setNames(vapply(conv, `[[`, numeric(1), "rhat"), scalar_cols)
 
 revPath <- file.path(opt$rb_dir, sprintf("%s.Rev", model))
 if (!file.exists(revPath)) stop("Rendered model script not found: ", revPath)
+# The script must be byte-identical to what render_rev.R wrote (RB-244).
+AssertRenderedRev(revPath)
 modelSpec <- RevModelSpec(readLines(revPath, warn = FALSE))
+longPath <- file.path(opt$rb_dir, sprintf("long_%s.Rev", model))
+rbSeed <- if (file.exists(longPath)) {
+  RevSeed(readLines(longPath, warn = FALSE))
+} else NA_integer_
 
 cat(sprintf("[post_rb] scalar params: %s\n", paste(scalar_cols, collapse = ", ")))
 cat("[post_rb] ESS per param:\n"); print(round(ess, 1))
@@ -141,7 +147,9 @@ result <- list(
   model_spec = modelSpec,
   burnin_frac = burninFrac,
   cell_info = cellInfo,               # #214: same field as run_mkprime.R's rds
-  provenance = HarnessProvenance(script_dir, rbBin = opt$rb_bin)  # #215
+  rb_seed = rbSeed,                   # #519 (RB-248): the seed RB ran with
+  provenance = HarnessProvenance(script_dir, rbBin = opt$rb_bin,
+                                 revPath = revPath)  # #215, #519
 )
 out_path <- file.path(opt$out_dir, sprintf("rb_%s_%s.rds", pid, model))
 saveRDS(result, out_path)
