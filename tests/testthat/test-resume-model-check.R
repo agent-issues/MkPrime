@@ -153,3 +153,54 @@ test_that("A resume aborts across a change of likelihood", {
     "different likelihood"
   )
 })
+
+test_that("Resume aborts on a changed k' prior constant (#507)", {
+  Check <- function(saved, now) .CheckResumeModel(saved, now)
+  expect_error(Check(MkPrimeModel(kprimeTruncK = 40L),
+                     MkPrimeModel(kprimeTruncK = 6L)), "kprimeTruncK")
+  logseries <- function(c) {
+    MkPrimeModel(kPrimePrior = "logseries", kprimeLogseriesC = c)
+  }
+  expect_error(Check(logseries(0.7), logseries(0.3)), "kprimeLogseriesC")
+  expect_no_error(Check(logseries(0.7), logseries(0.7)))
+  # c is not a parameter of the geometric prior.
+  geomC <- MkPrimeModel()
+  geomC$kprimeLogseriesC <- 0.3
+  expect_no_error(Check(MkPrimeModel(), geomC))
+
+  eg <- function(table = NULL) {
+    MkPrimeModel(kPrimePrior = "empirical_geometric", empiricalNObs = table)
+  }
+  custom <- .EmpiricalNObs()
+  custom$body[1:2] <- custom$body[2:1]
+  expect_error(Check(eg(), eg(custom)), "empiricalNObs")
+  expect_error(Check(eg(custom), eg()), "empiricalNObs")
+  expect_no_error(Check(eg(), eg(.EmpiricalNObs())))
+})
+
+test_that("RunMkPrime auto-resume refuses a changed kprimeTruncK (#507)", {
+  ck <- .ModelCheckpoint(MkPrimeModel(kprimeTruncK = 40L))
+  on.exit(unlink(ck$files), add = TRUE)
+  expect_error(
+    RunMkPrime(.ModelCheckData(), .ModelCheckTree(),
+               model = MkPrimeModel(kprimeTruncK = 6L),
+               mcmc = .ModelCheckMcmc(ck$cpFile, ck$logFile), verbosity = 0L),
+    "kprimeTruncK"
+  )
+})
+
+test_that("RunMkPrime auto-resume warns that initValues are ignored (#508)", {
+  ck <- .ModelCheckpoint(MkPrimeModel())
+  on.exit(unlink(ck$files), add = TRUE)
+  warned <- character(0)
+  withCallingHandlers(
+    RunMkPrime(.ModelCheckData(), .ModelCheckTree(),
+               initValues = list(rate_loss = 2),
+               mcmc = .ModelCheckMcmc(ck$cpFile, ck$logFile), verbosity = 0L),
+    warning = function(w) {
+      warned <<- c(warned, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_true(any(grepl("initValues", warned)))
+})

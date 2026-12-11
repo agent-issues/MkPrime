@@ -192,6 +192,7 @@ mkp_stepping_stone <- function(data, tree = NULL,
                        joint2d = FALSE,
                        likelihoodMode = model$likelihoodMode %||% "sampled_k",
                        rateNeoLive = .RateNeoLive(mkd))
+  .CheckPinNames(mcmc$moveWeights, moves)
   moveWeights <- vapply(moves, `[[`, numeric(1), "weight")
   names(moveWeights) <- vapply(moves, `[[`, character(1), "name")
   moveWeights <- moveWeights / sum(moveWeights)

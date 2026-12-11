@@ -10,7 +10,9 @@
   moveNames,
   nPerturbations = 3L,
   deltaRange = c(0.02, 0.1),
-  wMin = 0.01
+  wMin = 0.01,
+  wMinScalar = 0.02,
+  scalarFloorMoves = character(0)
 )
 }
 \arguments{
@@ -26,6 +28,9 @@
 perturbation magnitude. Default \code{c(0.02, 0.10)}.}
 
 \item{wMin}{Floor per free move. Default 0.01.}
+
+\item{wMinScalar, scalarFloorMoves}{Floor for the free moves named in
+\code{scalarFloorMoves}, as in \code{\link[=.AdaptMoveWeights]{.AdaptMoveWeights()}}.}
 }
 \value{
 A list of \code{nPerturbations} named numeric vectors.

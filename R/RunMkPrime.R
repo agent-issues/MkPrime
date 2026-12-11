@@ -43,9 +43,10 @@
 #'   `rate_neo` is held at 1 unless the data contain both neomorphic and
 #'   other characters, as it cannot then affect the likelihood.
 #' @param initValues Named list giving starting values for any of
-#'   `tree_length`, `rel_br_lengths`, `rate_loss`, `rate_log_sd`, `rate_neo`
-#'   and `kPrime`, applied to every chain of every run; `NULL` uses the
-#'   defaults. Ignored when resuming from a checkpoint.
+#'   `tree_length`, `rel_br_lengths` (one per row of `tree$edge`),
+#'   `rate_loss`, `rate_log_sd`, `rate_neo` and `kPrime`, applied to every
+#'   chain of every run; `NULL` uses the defaults, and a resume ignores
+#'   them, with a warning.
 #' @param unlink Character vector of model-component tokens to unlink
 #'   across classes. Layer 1 honours `"shape"` (per-class `rate_log_sd`) and
 #'   `"ratemultiplier"` (char-weighted mean-1 Dirichlet on class rates).
@@ -155,7 +156,7 @@ RunMkPrime <- function(data, tree = NULL,
   if (!overwrite && !is.null(cpFile) && file.exists(cpFile)) {
     .AlertInfo("Resuming from checkpoint {.file {cpFile}}.")
     .WarnIgnoredResumeArgs(cpFile, data, neomorphic, knownStates, partition,
-                           unlink, fixTopology)
+                           unlink, fixTopology, initValues)
     return(ResumeMkPrime(
       checkpointFile = cpFile,
       data = data,
@@ -244,6 +245,10 @@ RunMkPrime <- function(data, tree = NULL,
     }
   }
 
+  if (is.list(initValues) && !is.null(initValues$rel_br_lengths)) {
+    tree <- .WithRelBrLengths(tree, initValues$rel_br_lengths, model$expSteps)
+    initValues$rel_br_lengths <- NULL
+  }
   tree <- .PrepareStartTree(tree, mkd, model$expSteps)
   nEdge <- nrow(tree$edge)
   tipLabels <- rownames(mkd$matrix)
@@ -264,6 +269,7 @@ RunMkPrime <- function(data, tree = NULL,
                        likelihoodMode = model$likelihoodMode %||% "sampled_k",
                        rateNeoLive = .RateNeoLive(mkd))
   moves <- .WithExtensionMoves(moves, model)
+  .CheckPinNames(mcmc$moveWeights, moves)
 
   # Fail before any run starts, rather than inside each one.
   initialWeights <- vapply(moves, `[[`, numeric(1), "weight")
@@ -873,12 +879,43 @@ RunMkPrime <- function(data, tree = NULL,
 }
 
 
+# initValues$rel_br_lengths follow the edge order of the tree as supplied,
+# which .PrepareStartTree() rewrites, so they travel as its edge lengths. The
+# total is the one the start tree would have had.
+.WithRelBrLengths <- function(tree, rel, expSteps) {
+  nEdge <- nrow(tree$edge)
+  .CheckRelBrLengths(rel, nEdge)
+  edgeLength <- tree$edge.length %||% .StartEdgeLengths(nEdge, expSteps)
+  tree$edge.length <- rel / sum(rel) * sum(pmax(edgeLength, 1e-8))
+  tree
+}
+
+.CheckRelBrLengths <- function(rel, nEdge) {
+  if (!is.numeric(rel) || length(rel) != nEdge || any(!is.finite(rel)) ||
+      any(rel <= 0)) {
+    cli::cli_abort(c(
+      "{.code initValues$rel_br_lengths} must hold one positive value per edge.",
+      "i" = "The start tree has {nEdge} edges."
+    ))
+  }
+}
+
+
 # Validates a user or default start tree and returns it as every sampler
 # indexes it: tip i is data row i (#224), edges in canonical preorder, which
 # all topology proposals maintain.
 .PrepareStartTree <- function(tree, mkd, expSteps) {
   if (!inherits(tree, "phylo")) {
     cli::cli_abort("{.arg tree} must be a {.cls phylo} object, or {.val NULL} to use a default starting tree.")
+  }
+  absent <- setdiff(seq_along(tree$tip.label), tree$edge[, 2])
+  if (length(absent)) {
+    cli::cli_abort(c(
+      "{.arg tree} has tip{?s} {.val {tree$tip.label[absent]}} missing from \\
+       its edge matrix.",
+      "i" = "{.code ape::unroot()} can drop a tip; \\
+             {.code TreeTools::UnrootTree()} does not."
+    ))
   }
   if (is.null(tree$edge.length)) {
     tree$edge.length <- .StartEdgeLengths(nrow(tree$edge), expSteps)
@@ -943,6 +980,13 @@ RunMkPrime <- function(data, tree = NULL,
       s <- .InitState(tree, mkd, model, initValues)
     }
     .CheckStartLogLik(s, tree, mkd, model)
+    if (!isTRUE(s$log_prior > -Inf)) {
+      cli::cli_abort(c(
+        "Starting log-prior is {s$log_prior}: the prior excludes the start \\
+         state.",
+        "i" = "Check {.arg initValues} against the priors of {.arg model}."
+      ))
+    }
     ch_list <- list(
       edge           = s$tree$edge,
       rel_br_lengths = s$rel_br_lengths,
@@ -1454,7 +1498,8 @@ RunMkPrime <- function(data, tree = NULL,
     } else {
       bestWeights <- moveWeights
       tuningCandidates <- .PerturbMoveWeights(
-        moveWeights, pinnedWeights, moveNames, nPerturbations = 3L
+        moveWeights, pinnedWeights, moveNames, nPerturbations = 3L,
+        scalarFloorMoves = scalarFloorMoves
       )
     }
   }
@@ -1886,7 +1931,7 @@ RunMkPrime <- function(data, tree = NULL,
             tuningFreezeStreak <- 0L
             tuningCandidates <- .PerturbMoveWeights(
               moveWeights, pinnedWeights, moveNames,
-              nPerturbations = 3L
+              nPerturbations = 3L, scalarFloorMoves = scalarFloorMoves
             )
             tuningCandIdx    <- 0L
             incumbentRemeasured <- FALSE
@@ -1988,10 +2033,14 @@ RunMkPrime <- function(data, tree = NULL,
         }
 
         # Move to next candidate or next round
+        # A re-measured incumbent adds a window that the start-of-round
+        # check did not count.
         nextIdx <- .NextTuningWindow(
           tuningCandIdx, currentEssPerSec, length(tuningCandidates),
           remeasured = incumbentRemeasured,
-          budgetLeft = tuningIterUsed < effectiveTuningBudget
+          budgetLeft = tuningIterUsed < effectiveTuningBudget &&
+            .TuningWindowsFit(1L + length(tuningCandidates), mcmc, batchEnd,
+                              tuningWindowSamples, tuningBatch)
         )
         if (nextIdx == 0L) incumbentRemeasured <- TRUE
         tuningCandIdx <- nextIdx
@@ -2030,6 +2079,8 @@ RunMkPrime <- function(data, tree = NULL,
           # one as long as this still fits the budget.
           if (tuningRoundsDone >= mcmc$tuningRounds ||
               2 * tuningIterUsed - roundStartIter > effectiveTuningBudget ||
+              !.TuningWindowsFit(nTuningWindows, mcmc, batchEnd,
+                                 tuningWindowSamples, tuningBatch) ||
               payback[["freeze"]]) {
             # Transition: Tuning -> Sample
             phase      <- "Sample"
@@ -2056,7 +2107,7 @@ RunMkPrime <- function(data, tree = NULL,
             # Start new round with fresh perturbations
             tuningCandidates <- .PerturbMoveWeights(
               moveWeights, pinnedWeights, moveNames,
-              nPerturbations = 3L
+              nPerturbations = 3L, scalarFloorMoves = scalarFloorMoves
             )
             tuningCandIdx     <- 0L
             incumbentRemeasured <- FALSE
@@ -3488,6 +3539,16 @@ RunMkPrime <- function(data, tree = NULL,
     if (rho) WindowIter(max(windowSamples, 50L)) else 0
 }
 
+# Whether `nWindows` more Tuning windows end before the job's last iteration,
+# counting from the one after `batchEnd`.
+.TuningWindowsFit <- function(nWindows, mcmc, batchEnd, windowSamples, batch) {
+  lastIter <- mcmc$jobNIter %||% mcmc$nIter
+  # Return:
+  !is.finite(lastIter) ||
+    .MinTuningIter(windowSamples, mcmc$thin, batch, nWindows, FALSE) <
+      lastIter - batchEnd
+}
+
 
 # --- Build final result ---
 
@@ -3776,10 +3837,13 @@ RunMkPrime <- function(data, tree = NULL,
   ))
 }
 
-# Fields that size the chain's state or fix its move set or likelihood engine.
+# Fields that size the chain's state, fix its move set or likelihood engine,
+# or set the k' prior, which enters the likelihood through the ascertainment
+# correction.
 .resumeStructuralFields <- c("coding", "relabel", "kPrimePrior",
                              "likelihoodMode", "qHeterogeneity", "nCat",
-                             "nBetaCat")
+                             "nBetaCat", "kprimeTruncK", "kprimeLogseriesC",
+                             "empiricalNObs")
 
 #' Abort a resume whose model differs structurally from the checkpoint's
 #'
@@ -3787,16 +3851,27 @@ RunMkPrime <- function(data, tree = NULL,
 #' a field still resumes.
 #' @keywords internal
 .CheckResumeModel <- function(saved, model) {
+  # A NULL k' prior constant means its default, so compare what each scores.
+  if (!is.null(saved)) saved <- .ResolvePriorDefaults(saved)
+  model <- .ResolvePriorDefaults(model)
+  prior <- model$kPrimePrior
   for (field in .resumeStructuralFields) {
     was <- saved[[field]]
     now <- model[[field]]
     if (is.null(was) || is.null(now)) next
     if (field == "nBetaCat" && !isTRUE(model$qHeterogeneity)) next
+    if (field == "kprimeLogseriesC" && !identical(prior, "logseries")) next
+    if (field == "empiricalNObs" &&
+        !identical(prior, "empirical_geometric")) next
     if (isTRUE(all.equal(unname(was), unname(now)))) next
     cli::cli_abort(c(
       "{.arg model} differs from the model this chain was run on.",
-      "x" = "{.field {field}} is {.val {now}}, but {.val {was}} in the \\
-             checkpoint.",
+      "x" = if (is.list(now)) {
+        "{.field {field}} differs from the checkpoint's."
+      } else {
+        "{.field {field}} is {.val {now}}, but {.val {was}} in the \\
+         checkpoint."
+      },
       "i" = "Resume with the original model (or {.code model = NULL}), or \\
              start a fresh run with {.code RunMkPrime(..., overwrite = TRUE)}."
     ))
@@ -4292,8 +4367,9 @@ RunMkPrime <- function(data, tree = NULL,
 #'   checkpoint's, when the rate is resolved from the new shape.
 #'   Fields that a checkpoint predates are filled with current defaults,
 #'   with a warning.  A `coding`, `relabel`, `kPrimePrior`,
-#'   `likelihoodMode`, `qHeterogeneity`, `nCat` or `nBetaCat` that differs
-#'   from the checkpoint's is an error.
+#'   `likelihoodMode`, `qHeterogeneity`, `nCat`, `nBetaCat`, `kprimeTruncK`,
+#'   `kprimeLogseriesC` or `empiricalNObs` that differs from the
+#'   checkpoint's is an error.
 #' @param tree A `phylo` object, used only to check tip labels.  Usually
 #'   `NULL`.
 #' @param mcmc `NULL` (the default) to continue with the checkpoint's MCMC
@@ -4531,6 +4607,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
                 rateNeoLive = .RateNeoLive(mkd))
   }
   moves <- .WithExtensionMoves(moves, model)
+  .CheckPinNames(mcmc$moveWeights, moves)
   mcmc$fixedCols <- .FixedCols(paramNames, moves)
 
   # Self-check against the run being resumed. The checkpoint records the move
@@ -5097,7 +5174,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   }
 
   if (length(initValues)) {
-    state <- .ApplyInitValues(state, initValues, mkd)
+    state <- .ApplyInitValues(state, initValues, mkd, model)
     tree$edge.length <- state$rel_br_lengths * state$tree_length
     state$tree <- tree
   }
@@ -5128,7 +5205,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
 # Starting values chosen by the user (`RunMkPrime(initValues)`), checked
 # against the data so that a typo or a parameter the model lacks is an error
 # rather than a silently ignored setting.
-.ApplyInitValues <- function(state, initValues, mkd) {
+.ApplyInitValues <- function(state, initValues, mkd, model) {
   if (!is.list(initValues) || is.null(names(initValues)) ||
       any(!nzchar(names(initValues)))) {
     cli::cli_abort("{.arg initValues} must be a named list.")
@@ -5148,39 +5225,38 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     )
   }
   positive <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x) && x > 0
-  for (key in c("tree_length", "rate_loss", "rate_neo")) {
+  # No move can leave rate_log_sd = 0: they are multiplicative, or slice on
+  # log(rate_log_sd).
+  for (key in c("tree_length", "rate_loss", "rate_neo", "rate_log_sd")) {
     if (!is.null(initValues[[key]]) && !positive(initValues[[key]])) {
       cli::cli_abort("{.code initValues${key}} must be a positive number.")
     }
   }
-  sd <- initValues$rate_log_sd
-  if (!is.null(sd) && !(is.numeric(sd) && length(sd) == 1L && is.finite(sd) &&
-                        sd >= 0)) {
-    cli::cli_abort("{.code initValues$rate_log_sd} must be a non-negative number.")
-  }
   rel <- initValues$rel_br_lengths
   if (!is.null(rel)) {
-    if (!is.numeric(rel) || length(rel) != length(state$rel_br_lengths) ||
-        any(!is.finite(rel)) || any(rel <= 0)) {
-      cli::cli_abort(c(
-        "{.code initValues$rel_br_lengths} must hold one positive value per edge.",
-        "i" = "The start tree has {length(state$rel_br_lengths)} edges."
-      ))
-    }
+    .CheckRelBrLengths(rel, length(state$rel_br_lengths))
     initValues$rel_br_lengths <- rel / sum(rel)
   }
   kp <- initValues$kPrime
   if (!is.null(kp)) {
+    if (identical(model$likelihoodMode, "marginal_k")) {
+      cli::cli_abort(c(
+        "{.code initValues$kPrime} cannot be set under \\
+         {.code likelihoodMode = \"marginal_k\"}, which sums k' out."
+      ))
+    }
+    K <- as.integer(model$kprimeTruncK %||% 200L)
     kp <- suppressWarnings(as.integer(kp))
     minK <- ifelse(mkd$type == "neomorphic", 2L, mkd$kObs)
-    maxK <- ifelse(mkd$type == "transformational", .Machine$integer.max, minK)
+    maxK <- ifelse(mkd$type == "transformational", K, minK)
     isKnown <- mkd$type == "known"
     minK[isKnown] <- maxK[isKnown] <- mkd$known_k[isKnown]
     if (length(kp) != mkd$nChar || anyNA(kp) || any(kp < minK | kp > maxK)) {
       cli::cli_abort(c(
         "{.code initValues$kPrime} must give a valid k' for each of the \\
          {mkd$nChar} characters.",
-        "i" = "Transformational: k' >= kObs; neomorphic: 2; known: their k."
+        "i" = "Transformational: kObs <= k' <= {K}; neomorphic: 2; known: \\
+               their k."
       ))
     }
     initValues$kPrime <- kp
@@ -5539,7 +5615,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
 .kScalarFloorTypes <- c("scale", "int_walk", "gibbs_p", "scale_p",
                         "logit_scale_p", "slice", "beta_simplex",
                         "gibbs_p_marginal", "scale_class_rate_log_sd",
-                        "scale_hyper_tau")
+                        "scale_hyper_tau", "scale_param")
 
 # Names of the moves `.kScalarFloorTypes` covers.
 .ScalarFloorMoves <- function(moves) {
@@ -5651,6 +5727,23 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
 # Derived from `.kMoveTypes` rather than restated, so the two surfaces cannot
 # drift: a move that is registered is settable, and nothing else is.
 .ValidMoveNames <- function() names(.kMoveTypes)
+
+# MkPrimeMCMC() cannot know the names of extension moves, so pinned names are
+# checked again once the model's moves are built.
+.CheckPinNames <- function(moveWeights, moves) {
+  built <- vapply(moves, `[[`, character(1), "name")
+  nms <- names(moveWeights)
+  bad <- nms[!(nms %in% c(built, .ValidMoveNames()) | .IsPerClassName(nms))]
+  if (length(bad)) {
+    cli::cli_abort(
+      "{.arg moveWeights} contains unknown move name{?s}: {.val {bad}}."
+    )
+  }
+}
+
+.IsPerClassName <- function(nms) {
+  grepl("_[0-9]+$", nms) & sub("_[0-9]+$", "", nms) %in% .kPerClassMoveTypes
+}
 
 # Move types that `.BuildMovesPartitioned()` instantiates once per partition
 # class, as "<type>_<classIdx>". The registry holds the type; `MkPrimeMCMC()`
@@ -5912,42 +6005,6 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     list(accept = FALSE, state = state)
   }
 }
-#' Propose a swap between two adjacent chains
-#' @keywords internal
-.ProposeChainSwap <- function(chains, betas) {
-  nChains <- length(chains)
-  if (nChains < 2L) {
-    return(list(chains = chains, pair = NULL, accepted = FALSE))
-  }
-
-  i <- sample.int(nChains - 1L, 1L)
-  j <- i + 1L
-
-  # Handle both XPtr and R-list states
-  lik_j <- if (inherits(chains[[j]], "externalptr")) {
-    get_state_log_lik(chains[[j]])
-  } else {
-    chains[[j]]$log_lik
-  }
-  lik_i <- if (inherits(chains[[i]], "externalptr")) {
-    get_state_log_lik(chains[[i]])
-  } else {
-    chains[[i]]$log_lik
-  }
-
-  logAlpha <- (betas[i] - betas[j]) * (lik_j - lik_i)
-
-  accepted <- is.finite(logAlpha) && log(runif(1)) < logAlpha
-  if (accepted) {
-    tmp <- chains[[i]]
-    chains[[i]] <- chains[[j]]
-    chains[[j]] <- tmp
-  }
-
-  list(chains = chains, pair = c(i, j), accepted = accepted)
-}
-
-
 #' Adapt temperature ladder based on swap acceptance rates
 #'
 #' Reshape the geometric PT ladder so adjacent swaps target `target`
@@ -6335,14 +6392,12 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   scoreableBudget <- budget - nonScoreableShare
   if (scoreableBudget < 1e-12) return(currentWeights)
 
-  softmaxWeights <- rawWeights / sum(rawWeights) * scoreableBudget
-
   # Apply per-move floor: scoreable moves named in scalarFloorMoves get
   # `wMinScalar`, others get the global `wMin`. SBC-WARMUP-002: an
   # essential scalar-target move whose final weight drops to `wMin` cannot
   # mix its target parameter; the scoreable scalar moves get a slightly
   # higher floor to guarantee enough proposals in the sample phase.
-  floorVec <- rep(wMin, length(softmaxWeights))
+  floorVec <- rep(wMin, length(rawWeights))
   if (length(scalarFloorMoves) > 0L) {
     scoreableNames <- moveNames[scoreableIdx]
     floorVec[scoreableNames %in% scalarFloorMoves] <-
@@ -6624,10 +6679,15 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
 
 
 # The key under which .AdaptTuning() pools each move's counts: per-class
-# instances ("<type>_<c>") share their type's rule and step size.
+# instances ("<type>_<c>") share their type's rule and step size. Each
+# scale_param move has a step size of its own, so pools nothing.
 .TuningRuleKeys <- function(moves) {
   vapply(moves, function(m) {
-    if (m$name %in% names(.kTuningKeys)) m$name else m$type %||% m$name
+    if (m$name %in% names(.kTuningKeys) || identical(m$type, "scale_param")) {
+      m$name
+    } else {
+      m$type %||% m$name
+    }
   }, character(1))
 }
 
@@ -6949,13 +7009,16 @@ if (n < 2L * windowSize) {
 #' @param deltaRange Numeric length-2 vector: range of absolute
 #'   perturbation magnitude. Default `c(0.02, 0.10)`.
 #' @param wMin Floor per free move. Default 0.01.
+#' @param wMinScalar,scalarFloorMoves Floor for the free moves named in
+#'   `scalarFloorMoves`, as in [.AdaptMoveWeights()].
 #'
 #' @return A list of `nPerturbations` named numeric vectors.
 #' @keywords internal
 .PerturbMoveWeights <- function(currentWeights, pinnedWeights, moveNames,
                                  nPerturbations = 3L,
                                  deltaRange = c(0.02, 0.10),
-                                 wMin = 0.01) {
+                                 wMin = 0.01, wMinScalar = 0.02,
+                                 scalarFloorMoves = character(0)) {
   pinnedIdx <- integer(0)
   if (!is.null(pinnedWeights)) {
     pinnedIdx <- match(names(pinnedWeights), moveNames)
@@ -6969,6 +7032,8 @@ if (n < 2L * windowSize) {
     return(list())
   }
 
+  floorVec <- ifelse(moveNames[freeIdx] %in% scalarFloorMoves,
+                     max(wMin, wMinScalar), wMin)
   candidates <- vector("list", nPerturbations)
   for (i in seq_len(nPerturbations)) {
     w <- currentWeights
@@ -6977,14 +7042,8 @@ if (n < 2L * windowSize) {
     delta <- runif(1, deltaRange[1], deltaRange[2]) * sample(c(-1, 1), 1)
     w[target] <- w[target] + delta
 
-    # Enforce floor on free moves
-    w[freeIdx] <- pmax(w[freeIdx], wMin)
-
-    # Renormalise free moves to their budget
-    freeSum <- sum(w[freeIdx])
-    if (freeSum > 0) {
-      w[freeIdx] <- w[freeIdx] / freeSum * budget
-    }
+    # Renormalising after flooring would take floored moves below the floor.
+    w[freeIdx] <- .ProjectOntoFloors(pmax(w[freeIdx], 0), floorVec, budget)
     # Restore pinned
     if (length(pinnedIdx) > 0L) {
       for (nm in names(pinnedWeights)) {
@@ -7000,10 +7059,11 @@ if (n < 2L * windowSize) {
 
 
 # Warn when an auto-resume ignores a partition, unlink or fixTopology request
-# that differs from what the checkpoint holds. Defaults never warn, so
-# repeating the original call to resume stays quiet.
+# that differs from what the checkpoint holds, or any initValues. Defaults
+# never warn, so repeating the original call to resume stays quiet.
 .WarnIgnoredResumeArgs <- function(cpFile, data, neomorphic, knownStates,
-                                   partition, unlink, fixTopology) {
+                                   partition, unlink, fixTopology,
+                                   initValues = NULL) {
   stored <- tryCatch(readRDS(cpFile), error = function(e) NULL)
   storedSpec <- stored$mcmc$partitionSpec
   ignored <- character(0)
@@ -7026,13 +7086,15 @@ if (n < 2L * windowSize) {
   if (isTRUE(fixTopology) && !isTRUE(stored$mcmc$fixTopology)) {
     ignored <- c(ignored, "fixTopology")
   }
+  if (length(initValues)) ignored <- c(ignored, "initValues")
   if (length(ignored)) {
     cli::cli_warn(c(
       "Resuming from the checkpoint, which ignores {.arg {ignored}} from \\
        this call.",
-      "i" = "{.arg partition}, {.arg unlink} and {.arg fixTopology} are \\
-             fixed when a run starts. Use {.code overwrite = TRUE} to start a \\
-             fresh run with {cli::qty(length(ignored))}{?this/these}."
+      "i" = "{.arg partition}, {.arg unlink}, {.arg fixTopology} and \\
+             {.arg initValues} are fixed when a run starts. Use \\
+             {.code overwrite = TRUE} to start a fresh run with \\
+             {cli::qty(length(ignored))}{?this/these}."
     ))
   }
   invisible(NULL)

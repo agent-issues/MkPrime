@@ -129,11 +129,27 @@ test_that("MkPrimeMCMC accepts every name .BuildMoves can actually build", {
   expect_equal(bad, character(0))
 })
 
-test_that("MkPrimeMCMC still rejects names no move can carry", {
-  expect_error(MkPrimeMCMC(nIter = 10000L, moveWeights = c(not_a_move = 0.1)),
-               "unknown move name")
+test_that("names no move can carry are refused before a run starts (#509)", {
   # A per-class suffix on a type that has no per-class instances.
   expect_error(MkPrimeMCMC(nIter = 10000L, moveWeights = c(nni_2 = 0.1)),
+               "unknown move name")
+  expect_error(MkPrimeMCMC(nIter = 10000L, moveWeights = c(bogus = 0.1)),
+               "unknown move name")
+  # Extension moves are "<extension>_<move>", and their scale moves
+  # "scale_param_<parameter>": only the model knows which exist.
+  mcmc <- MkPrimeMCMC(nIter = 20L, autoTune = FALSE, minWarmup = 10L,
+                      maxWarmup = 10L,
+                      moveWeights = c(not_a_move = 0.1, scale_param_foo = 0.1))
+  set.seed(5093)
+  tree <- Preorder(RandomTree(6, root = FALSE))
+  mat <- matrix(sample(0:2, 6 * 8, replace = TRUE), 6,
+                dimnames = list(tree$tip.label, NULL))
+  mkd <- MkPrimeData(MatrixToPhyDat(mat))
+  local_mocked_bindings(.RunMkPrimeSingleRun = function(...) stop("started"))
+  expect_error(RunMkPrime(mkd, tree, mcmc = mcmc),
+               "unknown move names.*not_a_move.*scale_param_foo")
+  expect_error(mkp_stepping_stone(mkd, tree, mcmc = mcmc, nStones = 2L,
+                                  nIter = 20L, verbose = FALSE),
                "unknown move name")
 })
 

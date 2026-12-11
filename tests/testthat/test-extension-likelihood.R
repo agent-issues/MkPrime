@@ -162,3 +162,35 @@ test_that("RunMkPrime runs an extension likelihood", {
   expect_error(mkp_stepping_stone(d$pd, d$tree, model = model),
                "extension likelihoods")
 })
+
+test_that("extension scale moves share the scalar floor (#509)", {
+  model <- MkPrimeModel(extensions = ToyLik())
+  core <- list(
+    list(name = "branch_lengths", type = "beta_simplex", weight = 300,
+         dim = 1L),
+    list(name = "nni", type = "nni", weight = 100, dim = 1L)
+  )
+  moves <- MkPrime:::.WithExtensionMoves(core, model)
+  w <- setNames(vapply(moves, `[[`, 0, "weight"),
+                vapply(moves, `[[`, "", "name"))
+  expect_equal(w[["scale_param_toy_lambda"]], 0.02 * (400 + 1 + 1.5))
+  expect_identical(w[c("branch_lengths", "nni", "toylik_gibbs", "toylik_jump")],
+                   c(branch_lengths = 300, nni = 100, toylik_gibbs = 1,
+                     toylik_jump = 0.5))
+  expect_true("scale_param_toy_lambda" %in% MkPrime:::.ScalarFloorMoves(moves))
+})
+
+test_that("extension moves can be pinned (#509)", {
+  skip_on_cran()
+  skip_under_memcheck()
+  d <- ExtRunData()
+  pins <- c(toylik_jump = 0.05, scale_param_toy_lambda = 0.04)
+  set.seed(5093L)
+  res <- allow_warning(RunMkPrime(
+    d$pd, d$tree, model = MkPrimeModel(extensions = list(ToyLik())),
+    mcmc = MkPrimeMCMC(nRuns = 1L, nIter = 600L, thin = 5L,
+                       minWarmup = 200L, maxWarmup = 200L, autoTune = FALSE,
+                       maxTime = 60, moveWeights = pins)
+  ), "maxWarmup|stabilis")
+  expect_equal(res$moveWeights[names(pins)], pins)
+})

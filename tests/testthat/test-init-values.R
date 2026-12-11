@@ -50,7 +50,9 @@ test_that("invalid initValues are rejected", {
   }
   expect_error(init(rate_los = 2), "Unknown")
   expect_error(init(tree_length = -1), "positive")
-  expect_error(init(rate_log_sd = -0.1), "non-negative")
+  expect_error(init(rate_log_sd = -0.1), "positive")
+  # No sigma move can leave 0, so the chain would hold it there (#508).
+  expect_error(init(rate_log_sd = 0), "positive")
   expect_error(init(rel_br_lengths = 1:3), "one positive value per edge")
   expect_error(init(kPrime = fx$mkd$kObs - 1L), "valid k'")
   expect_error(init(rate_neo = 2), "no character is neomorphic")
@@ -78,4 +80,77 @@ test_that("RunMkPrime starts every chain from initValues", {
   )
   expect_identical(vapply(captured$chains, `[[`, 0, "rate_loss"), c(3, 3))
   expect_identical(vapply(captured$chains, `[[`, 0, "rate_log_sd"), c(0.1, 0.1))
+})
+
+test_that("initValues$kPrime respects the truncation cap K (#508)", {
+  fx <- .InitValuesFixture()
+  model <- MkPrime:::.FinalizeModel(MkPrimeModel(kprimeTruncK = 10L), fx$tree,
+                                    fx$mkd)
+  expect_error(
+    MkPrime:::.InitState(fx$tree, fx$mkd, model,
+                         initValues = list(kPrime = rep(50L, fx$mkd$nChar))),
+    "valid k'"
+  )
+  st <- MkPrime:::.InitState(fx$tree, fx$mkd, model,
+                             initValues = list(kPrime = rep(10L, fx$mkd$nChar)))
+  expect_true(is.finite(st$log_prior))
+})
+
+test_that("initValues$kPrime is refused under marginal_k (#508)", {
+  fx <- .InitValuesFixture()
+  model <- MkPrime:::.FinalizeModel(MkPrimeModel(kPrimePrior = "geometric",
+                                                 likelihoodMode = "marginal_k"),
+                                    fx$tree, fx$mkd)
+  expect_error(
+    MkPrime:::.InitState(fx$tree, fx$mkd, model,
+                         initValues = list(kPrime = fx$mkd$kObs)),
+    "marginal_k"
+  )
+})
+
+test_that("rel_br_lengths follow the edge order of the tree supplied (#508)", {
+  fx <- .InitValuesFixture()
+  # Postorder edges and a tip order unlike the data's: both are rewritten
+  # before the chains start.
+  tree <- Postorder(RenumberTips(fx$tree, rev(fx$tree$tip.label)))
+  rel <- seq_len(nrow(tree$edge))
+  captured <- NULL
+  local_mocked_bindings(
+    .RunMkPrimeSingleRun = function(mkd, model, mcmc, initialState, ...) {
+      captured <<- initialState
+      stop("captured")
+    }
+  )
+  mcmc <- MkPrimeMCMC(nIter = 20L, nRuns = 1L, autoTune = FALSE,
+                      minWarmup = 10L, maxWarmup = 10L,
+                      logFile = tempfile(fileext = ".log"),
+                      checkpointFile = tempfile(fileext = ".ckp"))
+  expect_error(
+    RunMkPrime(fx$mkd, tree, mcmc = mcmc,
+               initValues = list(rel_br_lengths = rel)),
+    "captured"
+  )
+  chain <- captured$chains[[1]]
+  started <- structure(
+    list(edge = chain$edge, tip.label = rownames(fx$mkd$matrix),
+         Nnode = nrow(chain$edge) - fx$mkd$nTip + 1L),
+    class = "phylo"
+  )
+  given <- setNames(rel / sum(rel), MkPrime:::.CladeKeys(tree))
+  expect_equal(chain$rel_br_lengths,
+               unname(given[MkPrime:::.CladeKeys(started)]))
+  expect_equal(chain$tree_length, sum(tree$edge.length))
+})
+
+test_that("a start state the prior excludes is refused (#508)", {
+  fx <- .InitValuesFixture()
+  local_mocked_bindings(
+    LogPrior = function(...) -Inf,
+    .RunMkPrimeSingleRun = function(...) stop("captured")
+  )
+  mcmc <- MkPrimeMCMC(nIter = 20L, nRuns = 1L, autoTune = FALSE,
+                      minWarmup = 10L, maxWarmup = 10L,
+                      logFile = tempfile(fileext = ".log"),
+                      checkpointFile = tempfile(fileext = ".ckp"))
+  expect_error(RunMkPrime(fx$mkd, fx$tree, mcmc = mcmc), "log-prior")
 })
