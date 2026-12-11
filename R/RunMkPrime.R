@@ -52,10 +52,8 @@
 #'   Layer 2 will add `"brlens"` (per-class branch lengths under a shared
 #'   topology). Tokens match case-insensitively with partial-prefix
 #'   resolution (warns on prefix; errors on ambiguous prefix or unknown
-#'   token with an `agrep`-driven "did you mean" suggestion). Silently
-#'   coerced to `character(0)` with an info-level alert when `partition`
-#'   is `NULL` or `nClasses == 1` so the AutoPart dispatcher can pass
-#'   `unlink` uniformly across treatments.
+#'   token with an `agrep`-driven "did you mean" suggestion). Ignored, with
+#'   a warning, when `partition` is `NULL` or `nClasses == 1`.
 #' @param verbosity Integer from `0` (silent) to `2` (tuning diagnostics)
 #'   controlling console output for the duration of the call; see
 #'   [MkPrimeVerbosity()].
@@ -591,10 +589,14 @@ RunMkPrime <- function(data, tree = NULL,
           break
         }
       }
+      # The job converged only if every run did.
       if (!stopReason %in% c("cancelled", "max_time")) {
-        verdict <- .SingleTopologyStop(runs, mcmc)
-        runs <- verdict[["runs"]]
-        stopReason <- verdict[["stopReason"]] %||% stopReason
+        runs <- .SingleTopologyStop(runs, mcmc)[["runs"]]
+        stopReason <- .WorkersStopReason(
+          vapply(runs, function(r) r$stop_reason %||% "max_iter",
+                 character(1L)),
+          nRuns
+        )
       }
 
       # Unstarted runs stay in the checkpoint, so a resume can run them.
@@ -1392,7 +1394,8 @@ RunMkPrime <- function(data, tree = NULL,
   bestWeights      <- moveWeights
   tuningEverMoved  <- r$tuningEverMoved %||% FALSE
   tuningFreezeStreak <- r$tuningFreezeStreak %||% 0L
-  convStreak       <- r$convStreak %||% 0L
+  convStreak       <- .ResumedStreak(r, mcmc)
+  priorSampleSec   <- r$sample_sec %||% 0
   warnedStuckTopology <- r$warnedStuckTopology %||% FALSE
   tuningCandidates <- list()
   tuningCandIdx    <- 0L
@@ -2227,7 +2230,9 @@ RunMkPrime <- function(data, tree = NULL,
         # M-141: ETA from worst-case ESS accumulation rate, projected against
         # whichever criterion is currently binding. See .EtaCriterion().
         etaCrit <- .EtaCriterion(diagCheck, mcmc)
-        etaStr <- .EstimateEta(etaCrit$current, etaCrit$target, elapsedSample)
+        # A resumed window holds rows sampled before the resume.
+        r$sample_sec <- priorSampleSec + elapsedSample
+        etaStr <- .EstimateEta(etaCrit$current, etaCrit$target, r$sample_sec)
         # Refresh ticker pages from latest diagnostics (M-097)
         tickerPages <- .BuildTickerPages(diagCheck, etaStr)
         if (identical(diagCheck$treeEssStatus, "stuck") &&
@@ -2256,6 +2261,7 @@ RunMkPrime <- function(data, tree = NULL,
         )
         convStreak   <- convVerdict[["streak"]]
         r$convStreak <- convStreak
+        r$streak_criteria <- .StreakCriteria(mcmc)
         if (convVerdict[["stop"]]) {
           stopReason <- if (diagCheck$converged) "converged"
                         else "single_topology"
@@ -2534,9 +2540,10 @@ RunMkPrime <- function(data, tree = NULL,
                   actualIter = max(vapply(runs, `[[`, 0, "actual_iter"))))
     }
     diagCheck <- .CheckConvergenceFromLogs(logFilePaths, paramNames, mcmc)
-    convStreak <- .ConvergenceStreak(
-      convStreak, !is.null(diagCheck) && diagCheck$converged
-    )
+    # The logs hold no trees, so minTreeEss is judged on the runs (#505).
+    met <- !is.null(diagCheck) && diagCheck$converged &&
+      .CrossRunTreesMet(runs, mcmc)
+    convStreak <- .ConvergenceStreak(convStreak, met)
     if (convStreak[["stop"]]) {
       return(list(runs = runs,
                   stopReason = "converged",
@@ -2687,7 +2694,9 @@ RunMkPrime <- function(data, tree = NULL,
   verdictFiles <- if (!is.null(mcmc$minTreeEss)) {
     vapply(seq_len(nRuns), function(i) tempfile(), character(1L))
   }
-  on.exit(unlink(c(cancelFiles, verdictFiles)), add = TRUE)
+  on.exit(unlink(c(cancelFiles, verdictFiles,
+                   if (length(verdictFiles)) paste0(verdictFiles, ".tmp"))),
+          add = TRUE)
 
   # Per-run checkpoint paths.  When mcmc$checkpointFile is set, each worker
   # writes its own .ckp every checkEvery iters; on SIGKILL/walltime overrun
@@ -2791,9 +2800,10 @@ RunMkPrime <- function(data, tree = NULL,
   convStreak   <- 0L
   plottedIter  <- 0L
   # Workers flush in blocks, so consecutive polls can read identical logs; a
-  # verdict counts towards the streak only on a checkEvery's worth of new rows.
-  checkedRows  <- 0L
-  freshRows    <- max(1L, (mcmc$checkEvery %||% 1000L) %/% mcmc$thin)
+  # verdict counts towards the streak only on a checkEvery's worth of new
+  # iterations.
+  checkedIters <- 0
+  freshIters   <- max(1L, mcmc$checkEvery %||% 1000L)
   stopReason   <- "max_iter"
   cancelSeen   <- NULL
   # Set when no parent-side criterion fired: the job's reason is then theirs.
@@ -2909,8 +2919,9 @@ RunMkPrime <- function(data, tree = NULL,
         tryCatch(mcmc$progressFn(info), error = function(e) NULL)
       }
 
-      fresh <- sum(diagCheck$nRows) - checkedRows >= freshRows
-      if (fresh) checkedRows <- sum(diagCheck$nRows)
+      loggedIters <- .LogIterations(diagCheck$perRunSamples)
+      fresh <- loggedIters - checkedIters >= freshIters
+      if (fresh) checkedIters <- loggedIters
       # With minTreeEss alone the logs judge nothing; runs that agree on one
       # topology never stop themselves, so the parent must stop them.
       scalarsMet <- diagCheck$converged || .TreeVerdictsAgree(verdicts) &&
@@ -3182,13 +3193,15 @@ RunMkPrime <- function(data, tree = NULL,
     # share of minEss, and needs each run's tree verdict by then.
     essTarget <- mcmc$minEss / essRuns
     scalarsFarOff <- !is.null(mcmc$minEss) && isTRUE(minEss < 0.5 * essTarget)
-    scalarsConverged <-
-      (is.null(mcmc$minEss)  || isTRUE(minEss >= essTarget)) &&
-      (is.null(mcmc$maxRhat) || (nRuns >= 2L &&
-                                  isTRUE(maxRhat <= mcmc$maxRhat)))
+    essMet <- is.null(mcmc$minEss) || isTRUE(minEss >= essTarget)
+    rhatMet <- is.null(mcmc$maxRhat) ||
+      (nRuns >= 2L && isTRUE(maxRhat <= mcmc$maxRhat))
+    scalarsConverged <- essMet && rhatMet
 
+    # A lone run cannot judge R-hat; a parallel parent judges it on the pooled
+    # logs, and needs the run's fine tree verdict meanwhile (#504).
     treeEssPrecision <- if (scalarsFarOff) "skip"
-                        else if (scalarsConverged) "fine"
+                        else if (essMet && (rhatMet || nRuns == 1L)) "fine"
                         else "coarse"
 
     if (treeEssPrecision != "skip") {
@@ -3420,6 +3433,31 @@ RunMkPrime <- function(data, tree = NULL,
   if (!is.null(mcmc$minTreeEss) && isTRUE(mcmc$fixTopology)) {
     why <- c(why, "x" = "{.arg minTreeEss} needs the topology to move, but \\
                          {.arg fixTopology} = TRUE.")
+  }
+  if (is.finite(mcmc$nIter)) {
+    # Thin only adapts upwards, so these counts bound what nIter can yield.
+    # Only a parallel parent pools minEss: a serial run must meet it alone
+    # before the cross-run phase, which then stops at nIter.
+    span <- max(0, mcmc$nIter - (mcmc$minWarmup %||% 0))
+    pooled <- mcmc$nRuns >= 2L && isTRUE(mcmc$nCore > 1L)
+    nRows <- floor(span / mcmc$thin) * if (pooled) mcmc$nRuns else 1L
+    # The ESS estimator's own ceiling.
+    essCap <- floor(nRows * log10(max(nRows, 1)))
+    if (!is.null(mcmc$minEss) && mcmc$minEss > essCap) {
+      why <- c(why, "x" = "{.arg minEss} = {mcmc$minEss} exceeds the largest \\
+                           ESS that {.arg nIter} allows, {essCap}.")
+    }
+    nTrees <- floor(span / mcmc$treeThin)
+    if (!is.null(mcmc$minTreeEss) && mcmc$minTreeEss > nTrees) {
+      why <- c(why, "x" = paste0(
+        "{.arg minTreeEss} = {mcmc$minTreeEss} exceeds the {nTrees} trees ",
+        "that {.arg nIter} allows each run",
+        if (mcmc$nRuns >= 2L) {
+          "; only runs that settle on one shared topology meet it"
+        },
+        "."
+      ))
+    }
   }
 
 
@@ -4494,7 +4532,6 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   }
   moves <- .WithExtensionMoves(moves, model)
   mcmc$fixedCols <- .FixedCols(paramNames, moves)
-  .WarnUnreachableCriteria(mcmc)
 
   # Self-check against the run being resumed. The checkpoint records the move
   # weights by name, so a rebuild that has drifted is detectable even for
@@ -4538,6 +4575,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   # A run that adapted thin carries the value and `thinAdapted`; one that has
   # not yet adapted it still should.
   if (is.null(mcmc[["treeThin"]])) mcmc$treeThin <- mcmc$thin
+  .WarnUnreachableCriteria(mcmc)
 
   # Chain state pairs tip i with data row i, whatever order `tree` was in.
   tipLabels       <- rownames(mkd$matrix)
