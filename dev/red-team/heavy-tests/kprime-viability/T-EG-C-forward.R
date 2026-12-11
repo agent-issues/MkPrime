@@ -1,5 +1,6 @@
 # Forward model for T-EG-C-modelA-sbc.R, kept apart so that
-# test-t-eg-c-forward.R can check it against the inference prior.
+# test-t-eg-c-forward.R can check it against the inference prior. sbc.R's
+# empirical_geometric forward uses .DrawKTrue (checked by test-sbc-forward.R).
 # Needs MkPrime loaded (for .SampleNObsEmpirical).
 
 # Tree length ~ Gamma(shape, shape / expSteps), split Dirichlet(1, ..., 1).

@@ -26,6 +26,12 @@ suppressPackageStartupMessages({
   library(ape)
   library(TreeTools)
 })
+# Only .DrawKTrue: its file also defines near-namesakes of this file's helpers.
+.DrawKTrue <- local({
+  path <- "dev/red-team/heavy-tests/kprime-viability/T-EG-C-forward.R"
+  sys.source(path, envir = environment())
+  .DrawKTrue
+})
 
 # ----------------------------- CLI -----------------------------
 args <- commandArgs(trailingOnly = TRUE)
@@ -122,8 +128,9 @@ if (!requireNamespace("goftest", quietly = TRUE)) {
 # parameterisation, so the forward and inferred priors agree.
 EXPSTEPS_FIXED <- 50         # treeLengthRate = TREE_SHAPE / EXPSTEPS_FIXED
 TREE_SHAPE     <- 2          # matches MkPrimeModel() default treeLengthShape
-# The geometric k' prior is truncated to [2, kprimeTruncK] and renormalised
-# (MARGINAL-K-TRUNC-001); the forward rejection-samples the same support.
+# Every k' prior is truncated to [2, kprimeTruncK] and renormalized (#392,
+# MARGINAL-K-TRUNC-001); the forward samples the same support, and inference
+# is given kprimeTruncK = K_MAX_PRIOR.
 K_MAX_PRIOR    <- 30L
 # ACRV on, so rate_log_sd reaches the likelihood and its rank test means
 # something. Categories are equiprobable, as in inference.
@@ -189,8 +196,8 @@ N_CAT          <- 4L
 # Draw each character's k from the arm's prior, before any data exist.
 #
 # Mk': k' is drawn from exactly the prior inference uses (Model A,
-# unconditional on kObs, including the geometric arm's truncation), so SBC
-# ranks of p and k' are uniform under a correct sampler.
+# unconditional on kObs, truncated to [2, K_MAX_PRIOR]), so SBC ranks of p and
+# k' are uniform under a correct sampler.
 #
 # MkNT: k is fixed per character through knownStates, so it is data rather than
 # a parameter; any distribution on k >= 2 is valid.
@@ -217,18 +224,72 @@ N_CAT          <- 4L
         }
       }, integer(1L)))
     } else if (prior == "empirical_geometric") {
-      # k' = N_obs + N_unobs, untruncated like the inference convolution.
-      nObs <- MkPrime:::.SampleNObsEmpirical(n, model_hp$empiricalNObs)
-      return(nObs + stats::rgeom(n, p))
+      return(.DrawKTrue(n, p, model_hp$empiricalNObs, K_MAX_PRIOR))
     } else if (prior == "logseries") {
-      # P(k) ~ c^k / k on k >= 2; mass beyond 200 is below 1e-60 at c = 0.5.
       c_ls <- model_hp$kprimeLogseriesC
-      kvals <- 2:200
+      kvals <- 2:K_MAX_PRIOR
       pk <- c_ls^kvals / kvals
       return(sample(kvals, n, replace = TRUE, prob = pk / sum(pk)))
     }
   }
   stop("unknown prior/model combination: ", arm$model, "/", prior)
+}
+
+# Simulate nChar variable characters on tree, or NULL if one exhausts
+# maxTries. Inference conditions on variability (coding = "variable") over
+# equiprobable rate categories. Under Mk' a character's k' is part of the
+# character, so an invariant (k', category, data) triple is discarded whole:
+# recorded characters then follow Pr(K = k, y | V) = pi(k) L(y | k) / D
+# (src/joint_asc.h). Under MkNT k is data (knownStates), so it stays fixed and
+# only (category, data) are redrawn.
+.SimCharacters <- function(
+  arm, tree, p, modelHp, rates, nChar, maxTries = 100000L
+) {
+  redrawK <- arm$model != "MkNT"
+  kTrue <- .drawKPrime(arm, p, modelHp, nChar)
+  tips <- tree$tip.label
+  states <- matrix(NA_integer_, length(tips), nChar)
+  rownames(states) <- tips
+  kObs <- integer(nChar)
+  for (j in seq_len(nChar)) {
+    for (attempt in seq_len(maxTries)) {
+      if (redrawK && attempt > 1L) {
+        kTrue[j] <- .drawKPrime(arm, p, modelHp, 1L)
+      }
+      rate <- rates[sample.int(length(rates), 1L)]
+      canon <- .canonicaliseLabels(.simJCchar(tree, kTrue[j], rate))
+      if (attr(canon, "kObs") >= 2L) break
+    }
+    if (attr(canon, "kObs") < 2L) return(NULL)
+    states[, j] <- canon
+    kObs[j] <- attr(canon, "kObs")
+  }
+  # Return:
+  list(states = states, kTrue = kTrue, kObs = kObs)
+}
+
+# MkPrimeModel() arguments matching the arm's forward model.
+.InferenceModelArgs <- function(arm, modelHp) {
+  modelArgs <- list(
+    coding = "variable",
+    nCat = N_CAT,
+    kPrimePrior = if (arm$model == "MkNT") "geometric" else arm$prior,
+    expSteps = EXPSTEPS_FIXED
+  )
+  # Under MkNT knownStates fixes k, so the k' prior is a no-op.
+  if (arm$model != "MkNT") {
+    modelArgs$kprimeHyperA <- modelHp$kprimeHyperA
+    modelArgs$kprimeHyperB <- modelHp$kprimeHyperB
+    modelArgs$kprimeTruncK <- K_MAX_PRIOR
+    if (arm$prior == "logseries") {
+      modelArgs$kprimeLogseriesC <- modelHp$kprimeLogseriesC
+    }
+    if (arm$prior == "empirical_geometric") {
+      modelArgs$empiricalNObs <- modelHp$empiricalNObs
+    }
+  }
+  # Return:
+  modelArgs
 }
 
 # Run one SBC simulation: returns named list of true values + ranks.
@@ -261,37 +322,15 @@ N_CAT          <- 4L
   true_tree <- .simTree(N_TIP)
   tl_true <- sum(true_tree$edge.length)
 
-  # Step 3. Draw kTrue per character from the inference prior.
-  kTrue <- .drawKPrime(arm, p_true, model_hp, N_CHAR)
-
-  # Step 4. Simulate each character at its own kTrue. Inference conditions each
-  # character on being variable (coding = "variable"): given k, the likelihood
-  # is sum_c L_c / sum_c (1 - a_c) over the equiprobable rate categories c, a
-  # ratio of sums (src/ascertainment.cpp averages P(constant) over categories).
-  # So k stays fixed while (category, data) are redrawn together until the
-  # character varies; redrawing k too, or holding the category fixed, would
-  # simulate a different model.
+  # Steps 3-4. Draw each character's k and simulate it until it varies.
   rates <- MkPrime:::DiscreteLognormalRates(rateLogSd_true, N_CAT)
-  sim_mat <- matrix(NA_integer_, N_TIP, N_CHAR,
-                    dimnames = list(true_tree$tip.label, NULL))
-  kObs <- integer(N_CHAR)
-  for (j in seq_len(N_CHAR)) {
-    attempt <- 0L
-    repeat {
-      attempt <- attempt + 1L
-      if (attempt > 100000L) {
-        return(list(skipped = TRUE, reason = "redraw_cap"))
-      }
-      canon <- .canonicaliseLabels(
-        .simJCchar(true_tree, kTrue[j], rates[sample.int(N_CAT, 1L)]))
-      if (attr(canon, "kObs") >= 2L) break
-    }
-    sim_mat[, j] <- canon
-    kObs[j] <- attr(canon, "kObs")
-  }
+  chars <- .SimCharacters(arm, true_tree, p_true, model_hp, rates, N_CHAR)
+  if (is.null(chars)) return(list(skipped = TRUE, reason = "redraw_cap"))
+  kTrue <- chars$kTrue
+  kObs <- chars$kObs
   n_char <- N_CHAR
 
-  pd <- TreeTools::MatrixToPhyDat(sim_mat)
+  pd <- TreeTools::MatrixToPhyDat(chars$states)
   mkd <- if (arm$model == "MkNT") {
     # MkNT: pin each character's k to the kTrue it was simulated at, which
     # may exceed the states observed.
@@ -315,28 +354,7 @@ N_CAT          <- 4L
   #
   # expSteps is fixed to EXPSTEPS_FIXED, not derived from tl_true: a
   # data-derived expSteps leaks ground truth into the tree_length prior.
-  modelArgs <- list(
-    coding = "variable",
-    nCat = N_CAT,
-    kPrimePrior = if (arm$model == "MkNT") "geometric" else arm$prior,
-    expSteps = EXPSTEPS_FIXED
-  )
-  if (arm$model == "MkNT") {
-    # MkNT: kPrime is fixed by knownStates; the prior on k' is degenerate.
-    # We can still use geometric as a no-op (it never moves k').
-  } else {
-    modelArgs$kprimeHyperA <- model_hp$kprimeHyperA
-    modelArgs$kprimeHyperB <- model_hp$kprimeHyperB
-    if (arm$prior == "geometric") {
-      modelArgs$kprimeTruncK <- K_MAX_PRIOR
-    }
-    if (arm$prior == "logseries") {
-      modelArgs$kprimeLogseriesC <- model_hp$kprimeLogseriesC
-    }
-    if (arm$prior == "empirical_geometric") {
-      modelArgs$empiricalNObs <- model_hp$empiricalNObs
-    }
-  }
+  modelArgs <- .InferenceModelArgs(arm, model_hp)
   model <- do.call(MkPrimeModel, modelArgs)
 
   # Step 7. MCMC.
