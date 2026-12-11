@@ -84,16 +84,14 @@ test_that("RunMkPrime starts every chain from initValues", {
 
 test_that("initValues$kPrime respects the truncation cap K (#508)", {
   fx <- .InitValuesFixture()
-  model <- MkPrime:::.FinalizeModel(MkPrimeModel(kprimeTruncK = 10L), fx$tree,
-                                    fx$mkd)
-  expect_error(
+  spec <- MkPrimeModel(kprimeTruncK = 10L)
+  model <- MkPrime:::.FinalizeModel(spec, fx$tree, fx$mkd)
+  Init <- function(k) {
     MkPrime:::.InitState(fx$tree, fx$mkd, model,
-                         initValues = list(kPrime = rep(50L, fx$mkd$nChar))),
-    "valid k'"
-  )
-  st <- MkPrime:::.InitState(fx$tree, fx$mkd, model,
-                             initValues = list(kPrime = rep(10L, fx$mkd$nChar)))
-  expect_true(is.finite(st$log_prior))
+                         initValues = list(kPrime = rep(k, fx$mkd$nChar)))
+  }
+  expect_error(Init(50L), "valid k'")
+  expect_true(is.finite(Init(10L)$log_prior))
 })
 
 test_that("initValues$kPrime is refused under marginal_k (#508)", {
@@ -153,4 +151,29 @@ test_that("a start state the prior excludes is refused (#508)", {
                       logFile = tempfile(fileext = ".log"),
                       checkpointFile = tempfile(fileext = ".ckp"))
   expect_error(RunMkPrime(fx$mkd, fx$tree, mcmc = mcmc), "log-prior")
+})
+
+test_that("every run starts at the given rel_br_lengths (#508)", {
+  fx <- .InitValuesFixture()
+  initRun <- MkPrime:::.InitRun
+  started <- list()
+  local_mocked_bindings(
+    .InitRun = function(...) {
+      r <- initRun(...)
+      started[[length(started) + 1L]] <<- r$chains[[1]]$rel_br_lengths
+      if (length(started) == 2L) stop("captured")
+      r
+    }
+  )
+  rel <- seq_len(nrow(fx$tree$edge))
+  mcmc <- MkPrimeMCMC(nIter = 20L, nRuns = 2L, nCore = 1L, autoTune = FALSE,
+                      minWarmup = 10L, maxWarmup = 10L,
+                      logFile = tempfile(fileext = ".log"),
+                      checkpointFile = tempfile(fileext = ".ckp"))
+  expect_error(
+    RunMkPrime(fx$mkd, fx$tree, mcmc = mcmc, fixTopology = TRUE,
+               initValues = list(rel_br_lengths = rel)),
+    "captured"
+  )
+  expect_equal(started[[2]], started[[1]])
 })

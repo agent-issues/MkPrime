@@ -150,6 +150,7 @@ test_that("an incumbent re-measured past nIter does not cost the samples (#510)"
   skip_under_memcheck()
   # No window yields a rate, so the incumbent is measured twice if allowed:
   # five 500-iteration windows where the start-of-round check counted four.
+  # One round, as a second that cannot fit stops the run as too_short.
   local_mocked_bindings(
     .MinEssRate = function(...) list(rate = NA_real_, ess = NA_real_,
                                      frozen = NA)
@@ -157,8 +158,8 @@ test_that("an incumbent re-measured past nIter does not cost the samples (#510)"
   set.seed(5107)
   res <- .AdaptInputsRun(MkPrimeMCMC(
     nIter = 2900L, thin = 5L, minWarmup = 500L, maxWarmup = 500L,
-    autoTune = TRUE, joint2d = FALSE, nRuns = 1L, nChains = 1L, nCore = 1L,
-    maxTime = 60
+    autoTune = TRUE, tuningRounds = 1L, joint2d = FALSE, nRuns = 1L,
+    nChains = 1L, nCore = 1L, maxTime = 60
   ))
   expect_gt(nrow(res$samples), 0L)
   expect_false(identical(res$stop_reason, "too_short"))

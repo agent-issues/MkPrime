@@ -29,8 +29,17 @@ perturbation magnitude. Default \code{c(0.02, 0.10)}.}
 
 \item{wMin}{Floor per free move. Default 0.01.}
 
-\item{wMinScalar, scalarFloorMoves}{Floor for the free moves named in
-\code{scalarFloorMoves}, as in \code{\link[=.AdaptMoveWeights]{.AdaptMoveWeights()}}.}
+\item{wMinScalar}{Floor for scalar-target moves named in
+\code{scalarFloorMoves} (default 0.02). SBC-WARMUP-002: dim=1 scale moves
+on singleton scalar parameters (e.g. \code{tree_length}) need a higher
+floor than topology moves because \code{log(dim)} in the softmax score
+gives multi-parameter moves a structural advantage; without this
+floor an essential scalar move is annealed to \code{wMin} despite
+healthy acceptance, freezing its target parameter.}
+
+\item{scalarFloorMoves}{Character vector of move names to which the
+\code{wMinScalar} floor applies. Mirrors the init-time scalar floor in
+\code{.BuildMoves}. Default empty (back-compat).}
 }
 \value{
 A list of \code{nPerturbations} named numeric vectors.

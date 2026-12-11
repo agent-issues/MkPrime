@@ -213,6 +213,7 @@ RunMkPrime <- function(data, tree = NULL,
   # was using rather than the default one. `mcmc` is what .SaveCheckpoint()
   # writes wholesale, which reaches every save site without an extra argument.
   mcmc$fixTopology <- isTRUE(fixTopology)
+  mcmc$initValues <- initValues
   mcmc$partitionSpec <- partitionSpec
   mcmc$dataFingerprint <- .DataFingerprint(mkd)
   mcmc$tipLabels <- rownames(mkd$matrix)
@@ -245,11 +246,15 @@ RunMkPrime <- function(data, tree = NULL,
     }
   }
 
-  if (is.list(initValues) && !is.null(initValues$rel_br_lengths)) {
+  relGiven <- is.list(initValues) && !is.null(initValues$rel_br_lengths)
+  if (relGiven && inherits(tree, "phylo")) {
     tree <- .WithRelBrLengths(tree, initValues$rel_br_lengths, model$expSteps)
-    initValues$rel_br_lengths <- NULL
   }
   tree <- .PrepareStartTree(tree, mkd, model$expSteps)
+  # Read back in the prepared edge order, which every run's start shares.
+  if (relGiven) {
+    initValues$rel_br_lengths <- tree$edge.length / sum(tree$edge.length)
+  }
   nEdge <- nrow(tree$edge)
   tipLabels <- rownames(mkd$matrix)
 
@@ -887,6 +892,7 @@ RunMkPrime <- function(data, tree = NULL,
   .CheckRelBrLengths(rel, nEdge)
   edgeLength <- tree$edge.length %||% .StartEdgeLengths(nEdge, expSteps)
   tree$edge.length <- rel / sum(rel) * sum(pmax(edgeLength, 1e-8))
+  # Return:
   tree
 }
 
@@ -984,7 +990,10 @@ RunMkPrime <- function(data, tree = NULL,
       cli::cli_abort(c(
         "Starting log-prior is {s$log_prior}: the prior excludes the start \\
          state.",
-        "i" = "Check {.arg initValues} against the priors of {.arg model}."
+        if (length(initValues)) {
+          c("i" = "Check {.arg initValues} against the priors of \\
+                   {.arg model}.")
+        }
       ))
     }
     ch_list <- list(
@@ -2032,15 +2041,17 @@ RunMkPrime <- function(data, tree = NULL,
           }
         }
 
-        # Move to next candidate or next round
         # A re-measured incumbent adds a window that the start-of-round
         # check did not count.
+        remeasureFits <- .TuningWindowsFit(
+          length(tuningCandidates) + !incumbentRemeasured, mcmc, batchEnd,
+          tuningWindowSamples, tuningBatch
+        )
+        # Move to next candidate or next round
         nextIdx <- .NextTuningWindow(
           tuningCandIdx, currentEssPerSec, length(tuningCandidates),
           remeasured = incumbentRemeasured,
-          budgetLeft = tuningIterUsed < effectiveTuningBudget &&
-            .TuningWindowsFit(1L + length(tuningCandidates), mcmc, batchEnd,
-                              tuningWindowSamples, tuningBatch)
+          budgetLeft = tuningIterUsed < effectiveTuningBudget && remeasureFits
         )
         if (nextIdx == 0L) incumbentRemeasured <- TRUE
         tuningCandIdx <- nextIdx
@@ -2079,8 +2090,6 @@ RunMkPrime <- function(data, tree = NULL,
           # one as long as this still fits the budget.
           if (tuningRoundsDone >= mcmc$tuningRounds ||
               2 * tuningIterUsed - roundStartIter > effectiveTuningBudget ||
-              !.TuningWindowsFit(nTuningWindows, mcmc, batchEnd,
-                                 tuningWindowSamples, tuningBatch) ||
               payback[["freeze"]]) {
             # Transition: Tuning -> Sample
             phase      <- "Sample"
@@ -3848,12 +3857,17 @@ RunMkPrime <- function(data, tree = NULL,
 #' Abort a resume whose model differs structurally from the checkpoint's
 #'
 #' Compares only fields the checkpoint recorded, so a checkpoint that predates
-#' a field still resumes.
+#' a field still resumes. A NULL k' prior constant or truncation is read as its
+#' default.
 #' @keywords internal
 .CheckResumeModel <- function(saved, model) {
-  # A NULL k' prior constant means its default, so compare what each scores.
-  if (!is.null(saved)) saved <- .ResolvePriorDefaults(saved)
-  model <- .ResolvePriorDefaults(model)
+  Resolve <- function(m) {
+    m <- .ResolvePriorDefaults(m)
+    m$kprimeTruncK <- m$kprimeTruncK %||% 200L
+    m
+  }
+  if (!is.null(saved)) saved <- Resolve(saved)
+  model <- Resolve(model)
   prior <- model$kPrimePrior
   for (field in .resumeStructuralFields) {
     was <- saved[[field]]
@@ -4607,7 +4621,6 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
                 rateNeoLive = .RateNeoLive(mkd))
   }
   moves <- .WithExtensionMoves(moves, model)
-  .CheckPinNames(mcmc$moveWeights, moves)
   mcmc$fixedCols <- .FixedCols(paramNames, moves)
 
   # Self-check against the run being resumed. The checkpoint records the move
@@ -7009,8 +7022,7 @@ if (n < 2L * windowSize) {
 #' @param deltaRange Numeric length-2 vector: range of absolute
 #'   perturbation magnitude. Default `c(0.02, 0.10)`.
 #' @param wMin Floor per free move. Default 0.01.
-#' @param wMinScalar,scalarFloorMoves Floor for the free moves named in
-#'   `scalarFloorMoves`, as in [.AdaptMoveWeights()].
+#' @inheritParams .AdaptMoveWeights
 #'
 #' @return A list of `nPerturbations` named numeric vectors.
 #' @keywords internal
@@ -7058,8 +7070,8 @@ if (n < 2L * windowSize) {
 }
 
 
-# Warn when an auto-resume ignores a partition, unlink or fixTopology request
-# that differs from what the checkpoint holds, or any initValues. Defaults
+# Warn when an auto-resume ignores a partition, unlink, fixTopology or
+# initValues request that differs from what the checkpoint holds. Defaults
 # never warn, so repeating the original call to resume stays quiet.
 .WarnIgnoredResumeArgs <- function(cpFile, data, neomorphic, knownStates,
                                    partition, unlink, fixTopology,
@@ -7086,7 +7098,9 @@ if (n < 2L * windowSize) {
   if (isTRUE(fixTopology) && !isTRUE(stored$mcmc$fixTopology)) {
     ignored <- c(ignored, "fixTopology")
   }
-  if (length(initValues)) ignored <- c(ignored, "initValues")
+  if (length(initValues) && !identical(initValues, stored$mcmc$initValues)) {
+    ignored <- c(ignored, "initValues")
+  }
   if (length(ignored)) {
     cli::cli_warn(c(
       "Resuming from the checkpoint, which ignores {.arg {ignored}} from \\

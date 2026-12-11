@@ -621,9 +621,10 @@ MkPrimeMCMC <- function(
     nms <- names(moveWeights)
     # Extension moves, "<extension>_<move>" and "scale_param_<parameter>",
     # are checked by .CheckPinNames() once the model is known.
-    maybeExtension <- grepl("_", nms) & !grepl("_[0-9]+$", nms)
-    bad <- nms[!(nms %in% .ValidMoveNames() | .IsPerClassName(nms) |
-                   maybeExtension)]
+    maybeExtension <- grepl("_", nms) &
+      !sub("_[0-9]+$", "", nms) %in% .ValidMoveNames()
+    known <- nms %in% .ValidMoveNames() | .IsPerClassName(nms) | maybeExtension
+    bad <- nms[!known]
     if (length(bad) > 0L) {
       cli::cli_abort(
         "{.arg moveWeights} contains unknown move name{?s}: {.val {bad}}."

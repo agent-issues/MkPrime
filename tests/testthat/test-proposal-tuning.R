@@ -137,6 +137,8 @@ test_that("names no move can carry are refused before a run starts (#509)", {
                "unknown move name")
   # Extension moves are "<extension>_<move>", and their scale moves
   # "scale_param_<parameter>": only the model knows which exist.
+  expect_no_error(MkPrimeMCMC(nIter = 10000L,
+                              moveWeights = c(scale_param_phi_1 = 0.05)))
   mcmc <- MkPrimeMCMC(nIter = 20L, autoTune = FALSE, minWarmup = 10L,
                       maxWarmup = 10L,
                       moveWeights = c(not_a_move = 0.1, scale_param_foo = 0.1))
