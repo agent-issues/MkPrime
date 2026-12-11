@@ -211,9 +211,13 @@ whether the move fired depended on the preceding move's acceptance, which
 depends on $p$, and beside `scale_p` the move biased the posterior sd of $p$
 by up to 17% (#511). The move therefore refills a cold cache at the current
 $p$ (§6.1). The refusals that remain depend only on the data and the chain:
-the geometric arm, $\beta = 1$ and $n > 0$. Beyond those, it returns early only
-on a degenerate target, where a character has empty support or no finite
-candidate.
+the geometric arm, $\beta = 1$ and $n > 0$. Beyond those, it returns early on
+a degenerate target, where a character has empty support or no finite
+candidate, and on `pass == 1`: when, after a refill at the current $p$,
+`marginal_support_at_p` still finds a character's stored candidates short.
+That return does depend on the state, but it needs the replay to disagree with
+the sweep's cutoff at the same $p$, which only rounding at the boundary could
+cause (the cache stores `(ll + lp) - lp`, not `ll`); no case of it is known.
 
 ---
 

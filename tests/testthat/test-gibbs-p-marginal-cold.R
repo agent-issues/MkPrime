@@ -119,7 +119,7 @@ test_that("case 35 beside scale_p samples the exact p posterior (#511)", {
   # scale_p at a wide step accepts rarely, and more rarely where p is extreme,
   # so a case 35 that fired only after an acceptance would favour the bulk.
   set.seed(5110L)
-  nIter <- 12000L
+  nIter <- 24000L
   types <- sample(c(8L, 35L), nIter, replace = TRUE)
   p <- vapply(types, function(type) {
     .Move(fx, statePtr, type, scaleTuning = 3)
