@@ -3,7 +3,7 @@
 #
 # Usage:
 #   Rscript check_probe.R <pid> <model> [--probe-dir=probe]
-#     [--local-neotrans=../../../neotrans] [--tol=1e-4]
+#     [--cellinfo-dir=../out] [--tol=1e-4]
 #
 # Columns, in nats (MkPrime minus RevBayes, per state):
 #   asRun    coding "variable" vs RB as the harness runs it (rescaled neo Q,
@@ -13,8 +13,8 @@
 #   noAsc    coding "none" vs RB coding "all", polymorphisms as '?'.
 # Exits non-zero if max |depoly| or |noAsc| exceeds --tol.
 #
-# by_nt_kv uses RevBayes' k (max state index + 1, polymorphisms included),
-# not the harness's kObs; the two differ where a matrix has polymorphisms.
+# Inputs come from cellinfo_<pid>_<model>.rds (the cell's own canonical
+# matrices, k and post-invariant-drop counts), as in the cells themselves.
 
 suppressPackageStartupMessages({
   library("TreeTools")
@@ -25,7 +25,7 @@ args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 2L) stop("Usage: check_probe.R <pid> <model> [opts]")
 pid <- args[[1]]
 model <- args[[2]]
-opt <- list(probe_dir = "probe", local_neotrans = "../../../neotrans", tol = "1e-4")
+opt <- list(probe_dir = "probe", cellinfo_dir = NA_character_, tol = "1e-4")
 for (a in args[-(1:2)]) {
   kv <- strsplit(sub("^--", "", a), "=", fixed = TRUE)[[1]]
   if (length(kv) != 2L) stop("Bad option: ", a)
@@ -37,20 +37,18 @@ scriptDir <- (function() {
   if (length(f)) dirname(normalizePath(sub("^--file=", "", f[[1]]))) else getwd()
 })()
 source(file.path(scriptDir, "..", "R", "utils.R"))
-proj <- file.path(opt$local_neotrans, "inst", "projects")
+if (is.na(opt$cellinfo_dir)) opt$cellinfo_dir <- file.path(scriptDir, "..", "out")
 cell <- sprintf("%s_%s", pid, model)
 
-transMat <- ReadSplit(file.path(proj, sprintf("project%s.trans.nex", pid)))
-comb <- CombineSplits(transMat, ReadSplit(file.path(proj, sprintf("project%s.neo.nex", pid))))
-rbK <- apply(transMat, 2, function(col) {
-  digits <- unlist(regmatches(col, gregexpr("[0-9]", col)))
-  max(as.integer(digits)) + 1L
-})
-info <- list(nTrans = comb$nTrans, nNeo = comb$nNeo, kObs = rbK)
-knownStates <- BuildKnownStates(info, model)
+# The cell's own inputs (agent-issues/MkPrime#519, RB-245): canonical
+# matrices, neo indices and known states from cellinfo, not the raw splits.
+cellInfo <- readRDS(file.path(opt$cellinfo_dir, sprintf("cellinfo_%s.rds", cell)))
+comb <- CombineSplits(cellInfo$transMatCanonical, cellInfo$neoMatCanonical)
 mkd <- suppressWarnings(MkPrimeData(MatrixToCombinedPhyDat(comb$matrix),
-                                    neomorphic = BuildNeoIdx(info, model),
-                                    knownStates = knownStates))
+                                    neomorphic = cellInfo$neoIdx,
+                                    knownStates = cellInfo$knownStates))
+stopifnot(sum(mkd$type == "neomorphic") == cellInfo$nNeoFinal,
+          sum(mkd$type == "known") == cellInfo$nTransFinal)
 
 smp <- readRDS(file.path(opt$probe_dir, sprintf("sample_%s.rds", cell)))
 lines <- readLines(file.path(opt$probe_dir, sprintf("out_%s.txt", cell)))

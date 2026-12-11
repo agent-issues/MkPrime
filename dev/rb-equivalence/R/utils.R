@@ -327,24 +327,24 @@ WriteOrCheckCellInfo <- function(path, info) {
 
 #' Provenance stamp for one harness run: enough to tell a current rds from a
 #' stale one (agent-issues/MkPrime#215, RB-107).  A pure mtime rule is
-#' unsound (a merge commit's date can predate the rds it should invalidate,
-#' `dev/rb-equivalence/` edits were never covered by it, and `fixup_*`
-#' scripts bump mtimes); this instead records content identity directly, so
-#' `compare.R` can refuse a `templateHash` mismatch outright rather than
-#' guess from timestamps.
+#' unsound, so this records content identity directly and `compare.R` refuses
+#' a mismatch outright (see `CheckProvenance()`).
 #'
 #' @param scriptDir The `dev/rb-equivalence` directory (for locating the
-#'   git checkout root and the Rev templates to hash); `NULL` skips both,
-#'   leaving `gitSha`/`gitDirty`/`templateHash` `NA`.
+#'   git checkout root); `NULL` skips it, leaving `gitSha`/`gitDirty` `NA`.
 #' @param rbBin Optional path to the RevBayes binary used (e.g. `$RB_BIN`),
 #'   recorded verbatim -- this harness cannot itself query an `rb --version`.
-#' @return A list: `gitSha`/`gitDirty` of the harness checkout,
-#'   `templateHash` (of every `templates/*.Rev` file, sorted), `rbBin`,
-#'   package versions, and `timestamp`.
-HarnessProvenance <- function(scriptDir = NULL, rbBin = NA_character_) {
+#' @param revPath Path to the rendered `<model>.Rev` RevBayes ran (or will
+#'   run): its content hash is `revHash`. Hashing the rendered script, not
+#'   `templates/`, catches edits made between rendering and post-processing
+#'   (agent-issues/MkPrime#519, RB-244).
+#' @return A list: `gitSha`/`gitDirty` of the harness checkout, `revHash`,
+#'   `mkprimeSha` (the installed MkPrime's `RemoteSha`, `NA` if it was not
+#'   installed from a git source), `rbBin`, package versions, `timestamp`.
+HarnessProvenance <- function(scriptDir = NULL, rbBin = NA_character_,
+                              revPath = NULL) {
   gitSha <- NA_character_
   gitDirty <- NA
-  templateHash <- NA_character_
   if (!is.null(scriptDir)) {
     gitSha <- tryCatch(
       system2("git", c("-C", scriptDir, "rev-parse", "HEAD"),
@@ -357,25 +357,83 @@ HarnessProvenance <- function(scriptDir = NULL, rbBin = NA_character_) {
                      stdout = TRUE, stderr = FALSE)) > 0L,
       error = function(e) NA
     )
-    templateDir <- file.path(scriptDir, "templates")
-    templateFiles <- sort(list.files(templateDir, pattern = "\\.Rev$",
-                                     full.names = TRUE))
-    templateHash <- tryCatch(
-      rlang::hash(vapply(templateFiles, function(f) {
-        paste(readLines(f, warn = FALSE), collapse = "\n")
-      }, character(1))),
-      error = function(e) NA_character_
-    )
   }
   list(
     gitSha = gitSha,
     gitDirty = gitDirty,
-    templateHash = templateHash,
+    revHash = RevHash(revPath),
+    mkprimeSha = InstalledMkPrimeSha(),
     rbBin = rbBin,
     mkprimeVersion = as.character(utils::packageVersion("MkPrime")),
     treeToolsVersion = as.character(utils::packageVersion("TreeTools")),
     timestamp = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
   )
+}
+
+#' Content hash of a rendered Rev script; `NA` if `path` is `NULL` or absent.
+RevHash <- function(path) {
+  if (is.null(path) || !file.exists(path)) return(NA_character_)
+  rlang::hash(paste(readLines(path, warn = FALSE), collapse = "\n"))
+}
+
+#' The installed MkPrime's source commit, or `NA_character_`.
+InstalledMkPrimeSha <- function() {
+  sha <- tryCatch(utils::packageDescription("MkPrime")$RemoteSha,
+                  error = function(e) NULL)
+  if (is.null(sha) || length(sha) != 1L || is.na(sha) || !nzchar(sha)) {
+    NA_character_
+  } else sha
+}
+
+#' Write the content hash of a freshly rendered Rev script beside it
+#' (`<revPath>.hash`), so `AssertRenderedRev()` can later detect an edit made
+#' between rendering and post-processing (agent-issues/MkPrime#519, RB-244).
+WriteRevHash <- function(revPath) {
+  writeLines(RevHash(revPath), paste0(revPath, ".hash"))
+  invisible(revPath)
+}
+
+#' Stop unless `revPath` still hashes to what `WriteRevHash()` recorded when
+#' it was rendered. Returns the current hash.
+AssertRenderedRev <- function(revPath) {
+  hashPath <- paste0(revPath, ".hash")
+  if (!file.exists(hashPath)) {
+    stop("No ", basename(hashPath), " beside ", revPath, "; rerun render_rev.R ",
+         "so the script RevBayes ran can be verified (agent-issues/MkPrime#519).")
+  }
+  now <- RevHash(revPath)
+  if (!identical(now, readLines(hashPath, warn = FALSE)[[1]])) {
+    stop(revPath, " changed since render_rev.R wrote it; the RB run may not ",
+         "match the rendered script. Rerender and rerun RB.")
+  }
+  now
+}
+
+#' Refuse to compare an mkprime rds produced by a different MkPrime build
+#' than the one installed now: a stale library would otherwise be stamped
+#' current (agent-issues/MkPrime#519, RB-243). An unavailable SHA warns.
+#'
+#' @param mkProv `provenance` list from the mkprime rds.
+#' @param installedSha The currently installed MkPrime SHA.
+#' @return `TRUE`, invisibly.
+CheckProvenance <- function(mkProv, installedSha = InstalledMkPrimeSha()) {
+  runSha <- mkProv$mkprimeSha %||% NA_character_
+  if (is.na(runSha) || is.na(installedSha)) {
+    warning("MkPrime RemoteSha unavailable (run or installed library not ",
+            "installed from git) -- cannot verify the library is current.")
+  } else if (!identical(runSha, installedSha)) {
+    stop("MkPrime SHA mismatch: the mkprime rds was produced by ", runSha,
+         " but the installed library is ", installedSha,
+         " (agent-issues/MkPrime#519); rerun run_mkprime.R or reinstall.")
+  }
+  invisible(TRUE)
+}
+
+#' Seed set by a rendered long Rev wrapper (`seed(<n>)`), `NA` if absent.
+RevSeed <- function(lines) {
+  m <- regmatches(lines, regexec("^\\s*seed\\((\\d+)\\)", lines))
+  m <- m[lengths(m) == 2L]
+  if (length(m)) as.integer(m[[1]][[2]]) else NA_integer_
 }
 
 #' Construct the MkPrimeModel matching RevBayes priors exactly.

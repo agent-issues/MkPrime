@@ -6,6 +6,11 @@
 #     [--rhat=1.025] [--ess=256] [--max-time=3600] [--out-dir=dev/rb-equivalence/out] \
 #     [--resume]
 #
+# compare.R gates scalar and CID-to-median convergence at its own --ess /
+# --rhat. AssertMkRunTargets checks the scalar targets only; CID convergence
+# is checked by compare.R alone. The #416 results used --ess=3000, not the
+# default 256.
+#
 # <model> ∈ {by_nt_9v, by_nt_kv}.
 #
 # By default any existing checkpoint for this (pid, model) is discarded before
@@ -109,8 +114,7 @@ stopifnot(
   sum(mkd$type == "known") == cellInfo$nTransFinal
 )
 
-cat(sprintf("[run_mkprime] data: %d tips, %d chars (after invariant drop), \\
-%d neo, %d trans-known\n",
+cat(sprintf("[run_mkprime] data: %d tips, %d chars (after invariant drop), %d neo, %d trans-known\n",
             mkd$nTip, mkd$nChar,
             sum(mkd$type == "neomorphic"),
             sum(mkd$type == "known")))
@@ -134,7 +138,9 @@ mcmc <- MkPrimeMCMC(
   heat = 0.2,
   minEss = opt$ess,
   maxRhat = opt$rhat,
-  # minTreeEss intentionally NOT set -- tree convergence is reported, not gating
+  # minTreeEss is not set: the run stops on scalar convergence only. compare.R
+  # still gates the CID-to-median trace's own ESS/R-hat, so a cell can stop here
+  # and then FAIL there on tree convergence (agent-issues/MkPrime#519, RB-246).
   maxTime = opt$max_time,
   checkpointFile = checkpoint_file,
   treeFile = tree_file,

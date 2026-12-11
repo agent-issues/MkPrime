@@ -3,7 +3,7 @@
 #
 # Usage:
 #   Rscript dev/rb-equivalence/render_rev.R <pid> <model> \
-#     [--ess=256] [--max-time=3600] \
+#     [--ess=256] [--max-time=3600] [--seed=0] \
 #     [--neo-path=PATH] [--trans-path=PATH] \
 #     [--out-dir=dev/rb-equivalence/rev/<pid>] [--cellinfo-dir=dev/rb-equivalence/out]
 #
@@ -17,6 +17,10 @@
 # run_mkprime.R calls, and rendered into the model template so both samplers
 # see matching values; WriteOrCheckCellInfo() asserts the two scripts agree,
 # whichever runs first.
+#
+# --seed is RevBayes' seed. Reruns with the same seed replay the same chain, so
+# a replicate campaign needs a new --seed per replicate; post_rb.R records it
+# in the rb rds (agent-issues/MkPrime#519, RB-248).
 #
 # Writes <out-dir>/{<model>.Rev, long_<model>.Rev, trans_filtered.nex,
 # neo_filtered.nex} ready for `rb long_<model>.Rev` run from <out-dir>.
@@ -39,7 +43,7 @@ script_dir <- (function() {
 })()
 source(file.path(script_dir, "R", "utils.R"))
 
-opt <- list(ess = 256, max_time = 3600,
+opt <- list(ess = 256, max_time = 3600, seed = 0,
             neo_path = sprintf("project%s.neo.nex", pid),
             trans_path = sprintf("project%s.trans.nex", pid),
             out_dir = file.path(script_dir, "rev", pid),
@@ -78,7 +82,9 @@ WriteFilteredNexus(cellInfo$neoMatCanonical,
 model_body <- read_template(sprintf("%s.template.Rev", model))
 model_body <- gsub("\\$\\{NCHAR_NEO\\}", cellInfo$nNeoFinal, model_body, perl = TRUE)
 model_body <- gsub("\\$\\{NCHAR_TRANS\\}", cellInfo$nTransFinal, model_body, perl = TRUE)
-writeLines(model_body, file.path(opt$out_dir, sprintf("%s.Rev", model)))
+modelPath <- file.path(opt$out_dir, sprintf("%s.Rev", model))
+writeLines(model_body, modelPath)
+WriteRevHash(modelPath)  # post_rb.R refuses a script edited after this (RB-244)
 
 # --- Substitute into the driver wrapper -------------------------------------
 
@@ -87,12 +93,15 @@ subs <- list(
   PID = pid, MODEL = model,
   NEO_PATH = "neo_filtered.nex", TRANS_PATH = "trans_filtered.nex",
   TARGET_ESS = format(as.integer(opt$ess)),
-  MAX_TIME_SEC = format(as.integer(opt$max_time))
+  MAX_TIME_SEC = format(as.integer(opt$max_time)),
+  SEED = format(as.integer(opt$seed))
 )
 for (k in names(subs)) {
   long <- gsub(sprintf("\\$\\{%s\\}", k), subs[[k]], long, perl = TRUE)
 }
-writeLines(long, file.path(opt$out_dir, sprintf("long_%s.Rev", model)))
+longPath <- file.path(opt$out_dir, sprintf("long_%s.Rev", model))
+writeLines(long, longPath)
+WriteRevHash(longPath)
 
 cat(sprintf(
   "[render_rev] Wrote %s/{%s.Rev, long_%s.Rev, trans_filtered.nex, neo_filtered.nex}\n",
