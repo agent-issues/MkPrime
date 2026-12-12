@@ -283,30 +283,13 @@ test_that("empirical_geometric keeps posterior u off zero when true k' > kObs", 
   true_tree$edge.length <- runif(nrow(true_tree$edge), 0.05, 0.2)
   true_tree <- Preorder(true_tree)
 
-  sim_mat <- matrix(NA_integer_, nTip, nChar,
+  simMat <- matrix(NA_integer_, nTip, nChar,
                      dimnames = list(true_tree$tip.label, NULL))
-  for (ch in seq_len(nChar)) {
-    node_states <- integer(2 * nTip - 1)
-    root_idx <- nTip + 1L
-    node_states[root_idx] <- sample.int(kTrue, 1L) - 1L
-    edges <- true_tree$edge
-    el    <- true_tree$edge.length
-    for (e in rev(seq_len(nrow(edges)))) {
-      pa <- edges[e, 1]; ch2 <- edges[e, 2]; t <- el[e]
-      pSame <- 1 / kTrue + (1 - 1 / kTrue) * exp(-kTrue * t)
-      if (runif(1) < pSame) {
-        node_states[ch2] <- node_states[pa]
-      } else {
-        node_states[ch2] <- sample(setdiff(seq.int(0, kTrue - 1L),
-                                            node_states[pa]), 1L)
-      }
-    }
-    sim_mat[, ch] <- node_states[seq_len(nTip)]
-  }
-  variable <- apply(sim_mat, 2, function(x) length(unique(x)) > 1)
-  sim_mat <- sim_mat[, variable, drop = FALSE]
+  simMat[] <- .SimulateJC(true_tree, nChar, k = kTrue)
+  variable <- apply(simMat, 2, function(x) length(unique(x)) > 1)
+  simMat <- simMat[, variable, drop = FALSE]
 
-  pd <- MatrixToPhyDat(sim_mat)
+  pd <- MatrixToPhyDat(simMat)
   mkd <- MkPrimeData(pd)
   # Restrict to characters where kObs < kTrue — the interesting ones.
   partialObs <- which(mkd$kObs < kTrue)
