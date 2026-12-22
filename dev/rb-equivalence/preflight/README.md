@@ -20,6 +20,8 @@ bash run_probe.sh
 Rscript check_probe.R 3408 by_nt_9v --probe-dir=probe
 ```
 
+Both scripts read the cell's own inputs: `<cell dir>/{trans,neo}_filtered.nex` and `out/cellinfo_<pid>_<model>.rds` (override with `--cellinfo-dir`), so nChar and k match the cells after the invariant-column drop. Polymorphic cells are already `?` in those files, so `asRun` and `depoly` coincide.
+
 `check_probe.R` fails when MkPrime and RevBayes differ by more than `--tol` (1e-4 nats), with polymorphisms coded identically on both sides.
 
 ## Columns

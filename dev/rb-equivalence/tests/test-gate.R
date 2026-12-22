@@ -173,3 +173,21 @@ test_that("AppendCsv tolerates new columns and replaces same-key rows", {
   expect_equal(out$rhat[out$pid == 1], 2)
   expect_true(is.na(out$verdict[out$pid == 2]))
 })
+
+test_that("identical constant chains PASS instead of erroring (RB-247)", {
+  zero <- list(rep(0, 200), rep(0, 200))
+  row <- GateParam(zero, zero, 1.025, 128)
+  expect_identical(row$verdict, "PASS")
+  expect_identical(row$reasons, "")
+})
+
+test_that("differing constant chains FAIL on mean shift (RB-247)", {
+  row <- GateParam(list(rep(0, 200), rep(0, 200)),
+                   list(rep(1, 200), rep(1, 200)), 1.025, 128)
+  expect_identical(row$verdict, "FAIL")
+  expect_match(row$reasons, "mean_shift")
+})
+
+test_that("a varying chain is not treated as constant", {
+  expect_null(ConstantParam(IidRuns(2, 100), IidRuns(2, 100)))
+})

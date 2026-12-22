@@ -5,12 +5,15 @@
 # Usage:
 #   Rscript make_probe.R <pid> <model> --rb-dir=<cell dir with <model>_run_1.{log,trees}>
 #     [--out-dir=probe] [--remote-dir=/nobackup/$USER/rt11/probe]
-#     [--neotrans=/nobackup/$USER/neotrans] [--local-neotrans=../../../neotrans]
-#     [--k=8] [--seed=1]
+#     [--cellinfo-dir=../out] [--k=8] [--seed=1]
+#
+# The probe reads exactly what the cell did (agent-issues/MkPrime#519, RB-245):
+# <rb-dir>/{trans,neo}_filtered.nex (taxon-intersected, polymorphisms already
+# '?') and nChar / k from <cellinfo-dir>/cellinfo_<pid>_<model>.rds, so the
+# post-invariant-drop counts agree with the cells. Run render_rev.R first.
 #
 # Writes probe_<pid>_<model>.Rev, trees_<pid>_<model>.nex,
-# sample_<pid>_<model>.rds and, where the matrix has polymorphisms,
-# project<pid>.{trans,neo}.depoly.nex (polymorphisms -> '?').
+# sample_<pid>_<model>.rds and copies of the filtered nexus files.
 # Copy <out-dir> to <remote-dir>, run run_probe.sh there, copy out_*.txt back,
 # then run check_probe.R.
 
@@ -22,10 +25,14 @@ pid <- args[[1]]
 model <- args[[2]]
 stopifnot(model %in% c("by_nt_9v", "by_nt_kv"))
 user <- Sys.getenv("USER", "pjjg18")
+scriptDir <- (function() {
+  f <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
+  if (length(f)) dirname(normalizePath(sub("^--file=", "", f[[1]]))) else getwd()
+})()
 opt <- list(rb_dir = NA_character_, out_dir = "probe",
             remote_dir = sprintf("/nobackup/%s/rt11/probe", user),
-            neotrans = sprintf("/nobackup/%s/neotrans", user),
-            local_neotrans = "../../../neotrans", k = "8", seed = "1")
+            cellinfo_dir = file.path(scriptDir, "..", "out"),
+            k = "8", seed = "1")
 for (a in args[-(1:2)]) {
   kv <- strsplit(sub("^--", "", a), "=", fixed = TRUE)[[1]]
   if (length(kv) != 2L) stop("Bad option: ", a)
@@ -36,8 +43,8 @@ nState <- as.integer(opt$k)
 set.seed(as.integer(opt$seed))
 dir.create(opt$out_dir, showWarnings = FALSE, recursive = TRUE)
 cell <- sprintf("%s_%s", pid, model)
-localProj <- file.path(opt$local_neotrans, "inst", "projects")
-remoteProj <- file.path(opt$neotrans, "inst", "projects")
+cellInfo <- readRDS(file.path(opt$cellinfo_dir,
+                              sprintf("cellinfo_%s.rds", cell)))
 
 # --- Sample K post-burn-in states where log and trees coincide -------------
 trTab <- read.delim(file.path(opt$rb_dir, sprintf("%s_run_1.trees", model)),
@@ -56,17 +63,28 @@ write.nexus(trees, file = file.path(opt$out_dir, sprintf("trees_%s.nex", cell)))
 saveRDS(list(trees = trees, par = par),
         file.path(opt$out_dir, sprintf("sample_%s.rds", cell)))
 
-# --- Polymorphism -> '?' copies, so data handling can be isolated -----------
-depolyPath <- function(split) {
-  src <- readLines(file.path(localProj, sprintf("project%s.%s.nex", pid, split)))
-  dst <- gsub("\\([0-9,]+\\)|\\{[0-9,]+\\}", "?", src)
-  if (identical(src, dst)) return(file.path(remoteProj, sprintf("project%s.%s.nex", pid, split)))
-  name <- sprintf("project%s.%s.depoly.nex", pid, split)
-  writeLines(dst, file.path(opt$out_dir, name))
-  file.path(opt$remote_dir, name)
+# coding="all" scores every column RB reads, but MkPrime drops columns that
+# are invariant after filtering; the "noAsc" comparison needs the same set.
+if (cellInfo$nNeoFinal != ncol(cellInfo$neoMatCanonical) ||
+    cellInfo$nTransFinal != ncol(cellInfo$transMatCanonical)) {
+  warning("Invariant columns were dropped by MkPrime (neo ", cellInfo$nNeoFinal,
+          "/", ncol(cellInfo$neoMatCanonical), ", trans ", cellInfo$nTransFinal,
+          "/", ncol(cellInfo$transMatCanonical), "): noAsc will include their ",
+          "RB likelihood and may FAIL spuriously.")
 }
-neoD <- depolyPath("neo")
-transD <- depolyPath("trans")
+
+# --- The cell's own filtered data, copied next to the probe ----------------
+# Polymorphisms are already '?' here (SanitizePolymorphic), so the "_D"
+# variants below read the same files as the plain ones.
+for (split in c("neo", "trans")) {
+  src <- file.path(opt$rb_dir, sprintf("%s_filtered.nex", split))
+  if (!file.exists(src)) stop("Missing ", src, "; run render_rev.R first")
+  file.copy(src, file.path(opt$out_dir, basename(src)), overwrite = TRUE)
+}
+neoPath <- file.path(opt$remote_dir, "neo_filtered.nex")
+transPath <- file.path(opt$remote_dir, "trans_filtered.nex")
+neoD <- neoPath
+transD <- transPath
 
 # --- Rev script --------------------------------------------------------------
 transBlock <- function(tag, dataVar, coding) {
@@ -99,11 +117,11 @@ cols <- c(paste0("n", vapply(neoVariants, `[`, "", 1)),
           paste0("t", vapply(transVariants, `[`, "", 1)))
 
 rev <- c(
-  sprintf('neo <- readDiscreteCharacterData("%s/project%s.neo.nex")', remoteProj, pid),
-  sprintf('trans <- readDiscreteCharacterData("%s/project%s.trans.nex")', remoteProj, pid),
+  sprintf('neo <- readDiscreteCharacterData("%s")', neoPath),
+  sprintf('trans <- readDiscreteCharacterData("%s")', transPath),
   sprintf('neoD <- readDiscreteCharacterData("%s")', neoD),
   sprintf('transD <- readDiscreteCharacterData("%s")', transD),
-  "nChar <- v(neo.nchar(), trans.nchar())",
+  sprintf("nChar <- v(%d, %d)", cellInfo$nNeoFinal, cellInfo$nTransFinal),
   sprintf('trees <- readTrees("%s/trees_%s.nex")', opt$remote_dir, cell),
   sprintf('print("HEADER i iter %s")', paste(cols, collapse = " "))
 )
