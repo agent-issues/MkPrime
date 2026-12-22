@@ -123,6 +123,20 @@
   TRUE
 }
 
+# Errors a resume from the same checkpoint would raise again: the checkpoint
+# is refused, or no longer matches the data, model or move set.
+# @keywords internal
+.IsDeterministicError <- function(msg) {
+  grepl(paste(
+    "different likelihood", "Unsupported checkpoint version",
+    "does not match", "do not match", "move set differs", "Cannot resume",
+    "Cannot find the log files", "Checkpoint holds state",
+    "in the checkpoint", "fingerprint", "differs from the model",
+    "differs from the data", "holds different taxa",
+    sep = "|"
+  ), msg)
+}
+
 # Flag file whose presence makes the launch script resume from the checkpoint;
 # without it, Run starts afresh (overwrite = TRUE).
 # @keywords internal
@@ -143,16 +157,43 @@
   utils::tail(lines, n)
 }
 
+# Why a finished job stopped, from the done signal the launch script writes
+# (the result's stop_reason). NULL when there is no signal; "" for a signal
+# from an older launch script, which recorded nothing.
+# @keywords internal
+.MkDoneReason <- function(logDir) {
+  sig <- file.path(logDir, "mkp_done.signal")
+  if (!file.exists(sig)) return(NULL)
+  paste(readLines(sig, n = 1L, warn = FALSE), collapse = "")
+}
+
+# TRUE when the done signal says the run was stopped by its cancel file. A
+# complete result is not cancelled, whatever the cancel file says: Stop can
+# land after the run's last poll.
+# @keywords internal
+.MkCancelledRun <- function(logDir, cancelFile) {
+  reason <- .MkDoneReason(logDir)
+  if (is.null(reason)) {
+    return(!is.null(cancelFile) && file.exists(cancelFile))
+  }
+  if (!nzchar(reason)) return(!is.null(cancelFile) && file.exists(cancelFile))
+  identical(reason, "cancelled")
+}
+
 # Classify a job from its signal files and process liveness.
 # `procAlive` is NA when liveness is unknown.  A cancelled run still writes
-# the done signal, so the cancel file is tested first.
+# the done signal, so that signal's reason decides between the two.
 # @keywords internal
 .MkJobStatus <- function(logDir, cancelFile, procAlive = NA) {
   if (file.exists(file.path(logDir, "mkp_error.txt"))) return("error")
+  if (!is.null(.MkDoneReason(logDir)) &&
+      !.MkCancelledRun(logDir, cancelFile)) {
+    return("done")
+  }
   if (!is.null(cancelFile) && file.exists(cancelFile)) {
     return(if (isTRUE(procAlive)) "running" else "cancelled")
   }
-  if (file.exists(file.path(logDir, "mkp_done.signal"))) return("done")
+  if (!is.null(.MkDoneReason(logDir))) return("cancelled")
   if (isFALSE(procAlive)) return("failed")
   "running"
 }
@@ -183,7 +224,9 @@
     '  tmp <- paste0(file.path(.d, "result.rds"), ".tmp")',
     '  saveRDS(result, tmp)',
     '  file.rename(tmp, file.path(.d, "result.rds"))',
-    '  file.create(file.path(.d, "mkp_done.signal"))',
+    '  .why <- result$stop_reason',
+    '  writeLines(if (is.null(.why)) "" else as.character(.why)[1L],',
+    '             file.path(.d, "mkp_done.signal"))',
     '}'
   )
 }
@@ -529,8 +572,8 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
       cpFile   <- job$checkpointFile  # NULL on old job.rds -> file.exists(NULL) = FALSE
       haveCp   <- !is.null(cpFile) && file.exists(cpFile)
 
-      cancelled <- file.exists(job$cancelFile) &&
-        !file.exists(file.path(job$logDir, "mkp_error.txt"))
+      cancelled <- !file.exists(file.path(job$logDir, "mkp_error.txt")) &&
+        .MkCancelledRun(job$logDir, job$cancelFile)
 
       if (!cancelled && file.exists(file.path(job$logDir, "mkp_done.signal"))) {
         # ---- Complete --------------------------------------------------------
@@ -543,7 +586,7 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
           readLines(file.path(job$logDir, "mkp_error.txt"), warn = FALSE),
           collapse = "\n"
         )
-        if (haveCp) {
+        if (haveCp && !.IsDeterministicError(rv$errorMsg)) {
           shiny::showNotification(
             paste0("Prior run ended with an error \u2014 resuming from checkpoint.\n",
                    rv$errorMsg),
@@ -552,12 +595,15 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
         } else {
           rv$status <- "error"
           shiny::showNotification(
-            paste0("Prior run ended with an error; no checkpoint to resume from.\n",
-                   rv$errorMsg),
+            paste0(if (haveCp) {
+              "Prior run ended with an error that resuming would repeat.\n"
+            } else {
+              "Prior run ended with an error; no checkpoint to resume from.\n"
+            }, rv$errorMsg),
             type = "error", duration = 15)
         }
 
-      } else if (file.exists(job$cancelFile)) {
+      } else if (cancelled) {
         # ---- Cancelled -------------------------------------------------------
         if (.PidIsAlive(job$pid)) {
           rv$status <- "stopping"

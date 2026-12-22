@@ -417,7 +417,9 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
       }
       treeFiles <- .TreeFilePaths(treeBase, length(logPaths))
     }
-    runTrees <- lapply(treeFiles, .ReadTreeFile)
+    runTrees <- lapply(treeFiles, function(f) {
+      .DropTornTrees(.ReadTreeFile(f), f)
+    })
     trees <- unlist(runTrees, recursive = FALSE) %||% list()
     runThins <- .RecoveredThins(ckp$runs, mcmc, length(logPaths))
 
@@ -488,7 +490,7 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
     } else {
       run$tree_samples[seq_len(run$tree_saved_idx %||% 0L)]
     }
-    Filter(Negate(is.null), trees)
+    .DropTornTrees(trees)
   })[!missing]
   runThins <- .RecoveredThins(ckp$runs, rec$mcmc, nFiles)[!missing]
 
@@ -584,6 +586,18 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
 }
 
 
+# Drop the NULLs ape::read.tree gives for a torn tree line, with a warning.
+.DropTornTrees <- function(trees, treeFile = NULL) {
+  bad <- vapply(trees, is.null, logical(1))
+  if (any(bad)) {
+    cli::cli_warn(c(
+      "Dropped {sum(bad)} unparseable tree{?s}{if (!is.null(treeFile)) \" from {.file {treeFile}}\"}.",
+      "i" = "The write was interrupted, e.g. by a job time limit."
+    ))
+  }
+  trees[!bad]
+}
+
 # Trees from one Newick stream; an empty list when the file is missing or
 # unreadable.
 .ReadTreeFile <- function(treeFile) {
@@ -668,18 +682,26 @@ ReadMkLog <- function(logFile) {
     cli::cli_abort("Log file not found: {.file {logFile}}")
   }
 
-  input <- list(file = logFile)
-  if (.TornTailBytes(logFile) > 0) {
+  # One read: the torn-tail check and the parse must see the same bytes, or a
+  # writer appending between them leaves a half-row looking complete.
+  bytes <- readBin(logFile, "raw", file.size(logFile))
+  # A crashed node can leave NUL-filled blocks; nothing after one is a row.
+  nul <- which(bytes == as.raw(0L))
+  if (length(nul)) bytes <- bytes[seq_len(nul[1L] - 1L)]
+  txt <- rawToChar(bytes)
+  lines <- sub("\r$", "", strsplit(txt, "\n", fixed = TRUE)[[1]])
+  torn <- length(bytes) > 0L && bytes[length(bytes)] != as.raw(10L)
+  if (torn) {
     cli::cli_warn(c(
       "Ignoring an incomplete final row in {.file {logFile}}.",
       "i" = "The write was interrupted, e.g. by a job time limit."
     ))
-    lines <- readLines(logFile, warn = FALSE)
-    input <- list(text = lines[-length(lines)])
+    lines <- lines[-length(lines)]
   }
-  dat <- do.call(utils::read.table, c(input, list(
-    header = TRUE, sep = "\t", check.names = FALSE, comment.char = "#"
-  )))
+  dat <- utils::read.table(
+    text = lines, header = TRUE, sep = "\t", check.names = FALSE,
+    comment.char = "#"
+  )
 
   if (!"Sample" %in% names(dat)) {
     cli::cli_abort(

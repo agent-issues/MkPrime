@@ -67,3 +67,33 @@ test_that(".TailFile returns the last lines, or NULL when absent or empty", {
   writeLines(as.character(1:20), f)
   expect_identical(.TailFile(f, 3L), c("18", "19", "20"))
 })
+
+test_that(".MkJobStatus calls a complete run done although Stop landed late", {
+  logDir <- withr::local_tempdir()
+  cancelFile <- file.path(logDir, "cancel")
+  file.create(cancelFile)
+  writeLines("max_iter", file.path(logDir, "mkp_done.signal"))
+  expect_identical(.MkJobStatus(logDir, cancelFile, FALSE), "done")
+  writeLines("cancelled", file.path(logDir, "mkp_done.signal"))
+  expect_identical(.MkJobStatus(logDir, cancelFile, FALSE), "cancelled")
+})
+
+test_that(".MkLaunchScript records the stop reason in the done signal", {
+  script <- paste(.MkLaunchScript("/tmp/x"), collapse = "\n")
+  expect_match(script, "stop_reason", fixed = TRUE)
+})
+
+test_that("deterministic resume errors are recognised", {
+  expect_true(.IsDeterministicError(
+    "This checkpoint was run under a different likelihood."))
+  expect_true(.IsDeterministicError(
+    "Resumed move set differs from the one this checkpoint was written with."))
+  expect_false(.IsDeterministicError("cannot allocate vector of size 2 Gb"))
+})
+
+test_that(".MkJobStatus keeps a cancelled run cancelled without its cancel file", {
+  logDir <- withr::local_tempdir()
+  writeLines("cancelled", file.path(logDir, "mkp_done.signal"))
+  expect_identical(.MkJobStatus(logDir, file.path(logDir, "gone"), FALSE),
+                   "cancelled")
+})
