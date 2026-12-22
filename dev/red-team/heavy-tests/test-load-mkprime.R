@@ -212,6 +212,10 @@ ok("a source edited during the compile leaves the tree stale",
 
 broken <- RealTree()
 Build(broken)
+Write(broken, "inst/include/MkPrime/k.h", "#define K 3", "2025-12-01")
+stale <- !.MkpCompiledAndCurrent(broken)
+ok("a rebuild replaces a stale shared object",
+   stale && is.null(Build(broken)) && .MkpCompiledAndCurrent(broken))
 Write(broken, "src/val.c", "syntax error", "2026-01-01")
 Build(broken)
 ok("a failed build leaves the tree stale", !.MkpCompiledAndCurrent(broken))

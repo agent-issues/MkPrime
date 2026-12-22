@@ -5,6 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=8G
+#SBATCH --gres=tmp:4G
 #SBATCH --output=/nobackup/%u/mkp-study/red-team/logs/build_%j.out
 #SBATCH --error=/nobackup/%u/mkp-study/red-team/logs/build_%j.err
 #
