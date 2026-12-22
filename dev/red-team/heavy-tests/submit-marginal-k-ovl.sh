@@ -44,13 +44,8 @@ export R_LIBS="${RT}/lib:${PROJECT}/lib"
 mkdir -p "${RT}/logs"
 
 # ---- Stale-/missing-.so guard: never recompile under a scheduled job -------
-SO="${SRC}/src/MkPrime.so"
-if [ ! -f "${SO}" ]; then
-  echo "[ovl] MkPrime.so MISSING — pre-build on the login node first; refusing to run."
-  exit 1
-fi
-if find "${SRC}/src" \( -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) -newer "${SO}" | grep -q .; then
-  echo "[ovl] STALE .so vs src — refusing to recompile under sbatch; pre-build on the login node first."
+if ! Rscript -e 'setwd(commandArgs(TRUE)[[1]]); source("dev/red-team/heavy-tests/load-mkprime.R"); AssertMkpCurrent()' "${SRC}"; then
+  echo "[ovl] shared object MISSING or STALE — refusing to run."
   exit 1
 fi
 

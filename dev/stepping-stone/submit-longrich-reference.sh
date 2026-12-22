@@ -13,7 +13,7 @@
 # moves, tasks 9-16 x 10 000, one descending and one ascending ladder each.
 # At about 2 ms a move, a 50 000 task (2.5 million moves) takes 1.5-3 h.
 #
-#   BUILD=$(sbatch --parsable dev/red-team/heavy-tests/submit-build.sh)
+#   BUILD=$(MKP_BUILD_SHA=<commit> sbatch --parsable dev/red-team/heavy-tests/submit-build.sh)
 #   sbatch --dependency=afterok:$BUILD dev/stepping-stone/submit-longrich-reference.sh
 
 set -euo pipefail

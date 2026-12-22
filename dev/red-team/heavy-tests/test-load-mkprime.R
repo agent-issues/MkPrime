@@ -4,9 +4,8 @@
 # Run from the repository root:
 #   Rscript dev/red-team/heavy-tests/test-load-mkprime.R
 #
-# Nothing here compiles or loads MkPrime: the point is exactly that the guard
-# decides BEFORE any compilation would start, so it can be exercised against
-# fabricated src/ trees.
+# MkPrime itself is never compiled or loaded: the guard is exercised against
+# fabricated src/ trees, and the build against a one-function toy package.
 
 source("dev/red-team/heavy-tests/load-mkprime.R")
 
@@ -15,25 +14,41 @@ ok <- function(label, cond) {
   if (!isTRUE(cond)) stop(label)
 }
 
-# A fake package root with a src/ directory in a chosen state.
-MakeTree <- function(shlib, sourceNewer) {
-  root <- tempfile("pkg"); dir.create(file.path(root, "src"), recursive = TRUE)
-  writeLines("int main() { return 0; }", file.path(root, "src", "mcmc.cpp"))
-  writeLines("PKG_CXXFLAGS = -O2",       file.path(root, "src", "Makevars"))
-  if (shlib) {
-    writeLines("binary",                 file.path(root, "src", "MkPrime.dll"))
-    if (sourceNewer) {
-      # Touch a source so it is strictly newer than the shared object.
-      Sys.sleep(1.1)
-      writeLines("int main() { return 1; }", file.path(root, "src", "mcmc.cpp"))
-    }
-  }
+Write <- function(root, file, text, mtime) {
+  path <- file.path(root, file)
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  writeLines(text, path)
+  Sys.setFileTime(path, as.POSIXct(mtime, tz = "UTC"))
+}
+
+shlibFile <- file.path("src", basename(.MkpShlib(".")))
+
+# A fake package root, built (if `shlib`) in February from January's sources.
+MakeTree <- function(shlib = TRUE, stamp = shlib) {
+  root <- tempfile("pkg")
+  Write(root, "DESCRIPTION", "Package: MkPrime", "2026-01-01")
+  Write(root, "NAMESPACE", "useDynLib(MkPrime)", "2026-01-01")
+  Write(root, "R/a.R", "a <- 1", "2026-01-01")
+  Write(root, "src/mcmc.cpp", "int main() { return 0; }", "2026-01-01")
+  Write(root, "src/Makevars", "PKG_CXXFLAGS = -O2", "2026-01-01")
+  Write(root, "inst/include/MkPrime/k.h", "#define K 1", "2026-01-01")
+  if (shlib) Write(root, shlibFile, "binary", "2026-02-01")
+  if (stamp) .WriteMkpStamp(root, sha = "abc123")
+  # Return:
   root
 }
 
-built    <- MakeTree(shlib = TRUE,  sourceNewer = FALSE)
-stale    <- MakeTree(shlib = TRUE,  sourceNewer = TRUE)
-unbuilt  <- MakeTree(shlib = FALSE, sourceNewer = FALSE)
+# A built tree in which `file` then becomes `text`, dated `mtime`.
+Changed <- function(file, text, mtime) {
+  root <- MakeTree()
+  Write(root, file, text, mtime)
+  # Return:
+  root
+}
+
+built   <- MakeTree()
+stale   <- Changed("src/mcmc.cpp", "int main() { return 1; }", "2026-03-01")
+unbuilt <- MakeTree(shlib = FALSE)
 
 ok("a compiled, current tree is current",  .MkpCompiledAndCurrent(built))
 ok("a tree with a newer source is stale", !.MkpCompiledAndCurrent(stale))
@@ -41,6 +56,43 @@ ok("a tree with no shared object is not built",
    !.MkpCompiledAndCurrent(unbuilt))
 ok("a nonexistent src/ is not built",
    !.MkpCompiledAndCurrent(tempfile("nothing")))
+ok("a newer inst/include header is stale (#549)",
+   !.MkpCompiledAndCurrent(
+     Changed("inst/include/MkPrime/k.h", "#define K 2", "2026-03-01")
+   ))
+ok("sources replaced by older-dated ones are stale (#549)",
+   !.MkpCompiledAndCurrent(
+     Changed("src/mcmc.cpp", "int main() { return 2; }", "2025-12-01")
+   ))
+ok("a header replaced by an older-dated one is stale (#549)",
+   !.MkpCompiledAndCurrent(
+     Changed("inst/include/MkPrime/k.h", "#define K 0", "2025-12-01")
+   ))
+ok("changed R wrappers are stale",
+   !.MkpCompiledAndCurrent(Changed("R/RcppExports.R", "x <- 1", "2025-12-01")))
+ok("a leftover source file is stale",
+   !.MkpCompiledAndCurrent(
+     Changed("src/deleted.cpp", "int f() { return 0; }", "2025-12-01")
+   ))
+ok("a swapped shared object is stale",
+   !.MkpCompiledAndCurrent(Changed(shlibFile, "other", "2026-04-01")))
+ok("a shared object with no build record is stale",
+   !.MkpCompiledAndCurrent(MakeTree(stamp = FALSE)))
+ok("a truncated build record is stale",
+   !.MkpCompiledAndCurrent(Changed("src/mkp-build.dcf", "Sha: x", "2026-02-01")))
+ok("identical sources with new timestamps are current",
+   .MkpCompiledAndCurrent(
+     Changed("src/mcmc.cpp", "int main() { return 0; }", "2026-03-01")
+   ))
+
+ok("the build record names its commit", grepl("abc123", MkpBuildLabel(built)))
+ok("a tree with no .git is labelled with the commit it is given",
+   .MkpSourceSha(built, "def456") == "def456" &&
+     .MkpSourceSha(built) == "unknown")
+ok("AssertMkpCurrent passes a current tree",
+   is.null(suppressMessages(AssertMkpCurrent(built))))
+ok("AssertMkpCurrent stops on a stale tree",
+   inherits(try(AssertMkpCurrent(stale), silent = TRUE), "try-error"))
 
 # The guard's decision, without ever reaching pkgload.
 WouldRefuse <- function(root, arrayTask = "3", allowCompile = "") {
@@ -60,29 +112,122 @@ WouldRefuse <- function(root, arrayTask = "3", allowCompile = "") {
 ok("refuses an unbuilt tree inside an array task", WouldRefuse(unbuilt))
 ok("refuses a stale tree inside an array task",    WouldRefuse(stale))
 ok("names the pre-build command in the message",
-   grepl("pkgload::load_all",
+   grepl("BuildMkPrime()",
          tryCatch({
            Sys.setenv(SLURM_ARRAY_TASK_ID = "3", MKP_ALLOW_COMPILE = "")
            LoadMkPrime(unbuilt)
-         }, error = conditionMessage)))
+         }, error = conditionMessage), fixed = TRUE))
 ok("points at the dependency submission too",
    grepl("--dependency=afterok",
          tryCatch({
            Sys.setenv(SLURM_ARRAY_TASK_ID = "3", MKP_ALLOW_COMPILE = "")
            LoadMkPrime(unbuilt)
          }, error = conditionMessage)))
-ok("MKP_ALLOW_COMPILE=1 overrides the refusal",
-   !WouldRefuse(unbuilt, allowCompile = "1"))
-
-Sys.unsetenv("SLURM_ARRAY_TASK_ID")
-Sys.unsetenv("MKP_ALLOW_COMPILE")
 
 # Outside an array — a login node, or a single task — nothing is refused,
 # because there is no sibling to race with.
-ok("outside an array an unbuilt tree is not refused",
-   !isTRUE(tryCatch({
-     res <- tryCatch(LoadMkPrime(unbuilt), error = function(e) conditionMessage(e))
-     is.character(res) && grepl("Refusing to compile", res)
-   }, error = function(e) FALSE)))
+WouldCompile <- function(root, arrayTask, allowCompile) {
+  env <- environment(LoadMkPrime)
+  build <- env$BuildMkPrime
+  on.exit(assign("BuildMkPrime", build, envir = env))
+  assign(
+    "BuildMkPrime", function(...) stop("reached the compiler"), envir = env
+  )
+  Sys.setenv(SLURM_ARRAY_TASK_ID = arrayTask, MKP_ALLOW_COMPILE = allowCompile)
+  # Return:
+  tryCatch(LoadMkPrime(root), error = conditionMessage) ==
+    "reached the compiler"
+}
+ok("MKP_ALLOW_COMPILE=1 overrides the refusal",
+   WouldCompile(unbuilt, arrayTask = "3", allowCompile = "1"))
+ok("outside an array an unbuilt tree is compiled",
+   WouldCompile(unbuilt, arrayTask = "", allowCompile = ""))
+ok("outside an array a stale tree is recompiled",
+   WouldCompile(stale, arrayTask = "", allowCompile = ""))
+Sys.unsetenv("SLURM_ARRAY_TASK_ID")
+Sys.unsetenv("MKP_ALLOW_COMPILE")
+
+# Linked packages' headers are compiled in too.
+lib <- tempfile("lib")
+hdr <- c("Package: hdr", "Version: 1.0", "Built: once")
+Write(lib, "hdr/DESCRIPTION", hdr, "2026-01-01")
+Write(lib, "hdr/include/h.h", "#define H 1", "2026-01-01")
+.libPaths(c(lib, .libPaths()))
+linked <- MakeTree(shlib = TRUE, stamp = FALSE)
+Write(linked, "DESCRIPTION", c("Package: MkPrime", "LinkingTo: hdr (>= 1.0)"),
+      "2026-01-01")
+.WriteMkpStamp(linked, sha = "abc123")
+ok("an unchanged LinkingTo package is current", .MkpCompiledAndCurrent(linked))
+Write(lib, "hdr/DESCRIPTION", sub("once", "again", hdr), "2025-12-01")
+ok("a reinstalled LinkingTo package is stale", !.MkpCompiledAndCurrent(linked))
+
+# A real package whose compiled `val()` returns `K` from its header.
+RealTree <- function(linkingTo = NULL) {
+  root <- tempfile("real")
+  Write(root, "DESCRIPTION", c(
+    "Package: MkPrime", "Version: 0.0.1", "Title: Toy", "Description: Toy.",
+    "Author: Nobody", "Maintainer: Nobody <no@example.com>", "License: GPL-3",
+    linkingTo
+  ), "2026-01-01")
+  Write(root, "NAMESPACE", "useDynLib(MkPrime, val)", "2026-01-01")
+  Write(root, "R/val.R", "Val <- function() .Call(val)", "2026-01-01")
+  Write(root, "src/val.c", c(
+    "#include <Rinternals.h>", "#include \"../inst/include/MkPrime/k.h\"",
+    "SEXP val(void) { return ScalarInteger(K); }"
+  ), "2026-01-01")
+  Write(root, "inst/include/MkPrime/k.h", "#define K 1", "2026-01-01")
+  # Return:
+  root
+}
+Build <- function(root) {
+  tryCatch(suppressMessages(BuildMkPrime(root, quiet = TRUE)),
+           error = conditionMessage)
+}
+
+real <- RealTree()
+# An object newer than its source, as a killed or concurrent build leaves.
+Write(real, "src/val.o", "not an object file", "2027-01-01")
+ok("a build ignores objects already in src/",
+   is.null(Build(real)) && .MkpCompiledAndCurrent(real))
+Sys.setFileTime(file.path(real, "src", "val.c"), as.POSIXct("2027-01-01"))
+shlib <- .MkpShlib(real)
+before <- file.info(shlib)[c("mtime", "size")]
+Sys.setenv(SLURM_ARRAY_TASK_ID = "3")
+LoadMkPrime(real)
+Sys.unsetenv("SLURM_ARRAY_TASK_ID")
+ok("an array task loads a current tree without compiling",
+   asNamespace("MkPrime")$Val() == 1L &&
+     identical(before, file.info(shlib)[c("mtime", "size")]))
+
+# Build `root`, with `text` written to `path` once the compile is under way.
+BuildWhile <- function(root, path, text) {
+  Write(root, "src/Makevars", c(
+    "all: $(SHLIB) edit", "edit:",
+    sprintf("\techo '%s' >> '%s'", text, normalizePath(path, "/"))
+  ), "2026-01-01")
+  # Return:
+  Build(root)
+}
+edited <- RealTree()
+header <- file.path(edited, "inst/include/MkPrime/k.h")
+msg <- BuildWhile(edited, header, "#define K 2")
+ok("a source edited during the compile stops the build",
+   length(readLines(header)) == 2 && grepl("changed during the build", msg) &&
+     !.MkpCompiledAndCurrent(edited))
+relinked <- RealTree("LinkingTo: hdr")
+Write(lib, "hdr/DESCRIPTION", hdr[1:2], "2026-01-01")
+msg <- BuildWhile(relinked, file.path(lib, "hdr/DESCRIPTION"), "Built: again")
+ok("a LinkingTo package reinstalled during the compile stops the build",
+   grepl("changed during the build", msg) && !.MkpCompiledAndCurrent(relinked))
+
+broken <- RealTree()
+Build(broken)
+Write(broken, "inst/include/MkPrime/k.h", "#define K 3", "2025-12-01")
+stale <- !.MkpCompiledAndCurrent(broken)
+ok("a rebuild replaces a stale shared object",
+   stale && is.null(Build(broken)) && .MkpCompiledAndCurrent(broken))
+Write(broken, "src/val.c", "syntax error", "2026-01-01")
+Build(broken)
+ok("a failed build leaves the tree stale", !.MkpCompiledAndCurrent(broken))
 
 cat("\nALL CHECKS PASSED\n")

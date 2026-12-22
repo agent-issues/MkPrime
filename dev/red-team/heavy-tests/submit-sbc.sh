@@ -21,11 +21,12 @@
 # stops the job immediately instead of producing a partial array. Submit the
 # build as a dependency and SLURM enforces the ordering:
 #
-#   BUILD=$(sbatch --parsable dev/red-team/heavy-tests/submit-build.sh)
+#   BUILD=$(MKP_BUILD_SHA=<commit> sbatch --parsable dev/red-team/heavy-tests/submit-build.sh)
 #   sbatch --dependency=afterok:$BUILD dev/red-team/heavy-tests/submit-sbc.sh
 #
 # Building by hand on the login node still works:
-#   cd ${SRC} && Rscript -e 'pkgload::load_all(getwd())'
+#   cd ${SRC} && MKP_BUILD_SHA=<commit> Rscript -e \
+#   'source("dev/red-team/heavy-tests/load-mkprime.R"); BuildMkPrime()'
 
 set -euo pipefail
 

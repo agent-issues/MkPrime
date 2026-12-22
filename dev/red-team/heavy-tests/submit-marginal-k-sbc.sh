@@ -22,16 +22,15 @@
 # shards and computes the verdict.
 #
 # IMPORTANT — PRE-BUILD ON THE LOGIN NODE BEFORE sbatch (per
-# feedback_pkgload_prebuild): the Rscript below runs pkgload::load_all(),
-# which recompiles MkPrime if src/MkPrime.so is stale/missing. With 40 tasks
-# that recompile races and clobbers the shared src/ (sbc v9 lost 3/6 exactly
-# this way). Pre-build once so the .so is fresh:
+# feedback_pkgload_prebuild): 40 tasks recompiling at once would race and
+# clobber the shared src/ (sbc v9 lost 3/6 exactly this way):
 #
 #     cd /nobackup/${USER}/mkp-study/red-team/mkp-source
-#     git pull
+#     # refresh the tree: dev/STATUS.md, "Deploy note (Hamilton)"
 #     module load r/4.5.1 gcc/14.2
 #     R_LIBS_USER=/nobackup/${USER}/mkp-study/red-team/lib:/nobackup/${USER}/mkp-study/lib \
-#       Rscript -e 'pkgload::load_all(getwd())'   # NOT devtools (not installed)
+#       MKP_BUILD_SHA=<commit> Rscript -e \
+#       'source("dev/red-team/heavy-tests/load-mkprime.R"); BuildMkPrime()'
 #     mkdir -p dev/red-team/heavy-tests/marginal-k/sbc-results/shards
 #
 # Two disjoint seed batches (the pre-registered two-batch bar) need disjoint
@@ -79,13 +78,8 @@ mkdir -p "${RT}/logs"
 mkdir -p "${OUTDIR}/shards"
 
 # ---- Stale-/missing-.so guard (advisor): never recompile in array context --
-SO="${SRC}/src/MkPrime.so"
-if [ ! -f "${SO}" ]; then
-  echo "[shard ${SLURM_ARRAY_TASK_ID:-?}] MkPrime.so MISSING — pre-build on the login node first; refusing to run."
-  exit 1
-fi
-if find "${SRC}/src" \( -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) -newer "${SO}" | grep -q .; then
-  echo "[shard ${SLURM_ARRAY_TASK_ID:-?}] STALE .so vs src sources — refusing to recompile in a 40-way array; pre-build on the login node first."
+if ! Rscript -e 'setwd(commandArgs(TRUE)[[1]]); source("dev/red-team/heavy-tests/load-mkprime.R"); AssertMkpCurrent()' "${SRC}"; then
+  echo "[shard ${SLURM_ARRAY_TASK_ID:-?}] shared object MISSING or STALE — refusing to run."
   exit 1
 fi
 

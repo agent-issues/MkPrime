@@ -5,6 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=8G
+#SBATCH --gres=tmp:4G
 #SBATCH --output=/nobackup/%u/mkp-study/red-team/logs/build_%j.out
 #SBATCH --error=/nobackup/%u/mkp-study/red-team/logs/build_%j.err
 #
@@ -20,8 +21,11 @@
 # Submit this first and make the array depend on it. SLURM then enforces what
 # the convention only asked for:
 #
-#   BUILD=$(sbatch --parsable dev/red-team/heavy-tests/submit-build.sh)
+#   BUILD=$(MKP_BUILD_SHA=<commit> sbatch --parsable dev/red-team/heavy-tests/submit-build.sh)
 #   sbatch --dependency=afterok:$BUILD dev/red-team/heavy-tests/submit-sbc.sh
+#
+# MKP_BUILD_SHA names the commit in the build record; a tree unpacked from
+# `git archive` has no .git to read it from.
 #
 # `afterok` means the array does not start at all if the build fails, rather
 # than starting and failing task by task.
@@ -42,18 +46,15 @@ export R_LIBS="${RT}/lib:${PROJECT}/lib"
 
 cd "${SRC}"
 
-echo "[$(date)] building ${SRC}"
-Rscript -e 'pkgload::load_all(getwd(), quiet = FALSE)'
+if [ ! -e .git ] && [ -z "${MKP_BUILD_SHA:-}" ]; then
+  echo "No .git in ${SRC}: set MKP_BUILD_SHA to the commit it was unpacked from." >&2
+  exit 1
+fi
 
-# The arrays' loader checks exactly this: a shared object at least as new as
-# every source file under src/. Assert it here so a build that silently did
-# nothing fails the dependency rather than the array.
-Rscript -e '
-  source("dev/red-team/heavy-tests/load-mkprime.R")
-  if (!.MkpCompiledAndCurrent(getwd())) {
-    stop("build finished but src/ has no current shared object")
-  }
-  cat("src/ is compiled and current\n")
-'
+echo "[$(date)] building ${SRC}"
+# Compiles from scratch and records what was built. The arrays' loader requires
+# that record, so check it from a fresh process before releasing them.
+Rscript -e 'source("dev/red-team/heavy-tests/load-mkprime.R"); BuildMkPrime()'
+Rscript -e 'source("dev/red-team/heavy-tests/load-mkprime.R"); AssertMkpCurrent()'
 
 echo "[$(date)] build complete"

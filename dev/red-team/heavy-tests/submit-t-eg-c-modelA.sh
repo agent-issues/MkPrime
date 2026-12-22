@@ -16,7 +16,7 @@
 # silently on the compute node (load-mkprime.R guards arrays only):
 #
 #   cd ${SRC}
-#   BUILD=$(sbatch --parsable dev/red-team/heavy-tests/submit-build.sh)
+#   BUILD=$(MKP_BUILD_SHA=<commit> sbatch --parsable dev/red-team/heavy-tests/submit-build.sh)
 #   sbatch --dependency=afterok:$BUILD \
 #     dev/red-team/heavy-tests/submit-t-eg-c-modelA.sh
 #

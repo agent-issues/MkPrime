@@ -35,10 +35,6 @@ export R_LIBS="${RT}/lib:${PROJECT}/lib"
 
 echo "[$(date)] subtree-swap-db n=6 (1M iter)"
 cd "${SRC}"
-# Pre-build to avoid SBC-BUILD-RACE-001-style .so corruption (single-task
-# job so the race can't fire, but the pre-build keeps the .so consistent
-# with the source tree and matches the submit-sbc.sh convention).
-Rscript -e 'pkgload::load_all(".", quiet = TRUE)'
 # Invoke the source-controlled harness directly, NOT the stale scratch copy
 # at ${RT}/heavy-tests/ (the SBC-HARNESS-006 anti-pattern).
 Rscript "${SRC}/dev/red-team/heavy-tests/subtree-swap-db.R" --n 6
