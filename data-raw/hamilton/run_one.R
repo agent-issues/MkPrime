@@ -326,7 +326,6 @@ var_char_idx <- .VariableCharIdx(
 
 # ---- Starting tree: NJ ------------------------------------------------------
 start_tree <- NJTree(pd, edgeLengths = TRUE)
-.PIN <- .PinnedTreeLengthPrior(pd, start_tree)
 
 # The tree-length prior every arm fits, pinned to what `.FinalizeModel` derived
 # before 3c091f9 (2026-09-29): expSteps = max(1, total Fitch score of the
@@ -347,6 +346,8 @@ start_tree <- NJTree(pd, edgeLengths = TRUE)
   do.call(MkPrimeModel,
           utils::modifyList(c(list(coding = "variable"), .PIN), list(...)))
 }
+
+.PIN <- .PinnedTreeLengthPrior(pd, start_tree)
 
 # ---- MCMC config ------------------------------------------------------------
 # `thin_iters` used to default to 10 while every arm added since 2026-05 passed
