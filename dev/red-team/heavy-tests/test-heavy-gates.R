@@ -21,7 +21,9 @@ env <- new.env(parent = globalenv())
 for (e in src) {
   if (is.call(e) && identical(as.character(e[[1L]]), "<-") &&
       is.name(e[[2L]]) &&
-      as.character(e[[2L]]) %in% c(".Verdict", ".VerdictStatus")) {
+      as.character(e[[2L]]) %in%
+      c(".Verdict", ".VerdictStatus", "requiredFloorC", "requiredAccept",
+        ".PowerFloor", ".CheckArgs", ".OutDir", ".CommitStamp")) {
     eval(e, envir = env)
   }
 }
@@ -29,19 +31,85 @@ ok("verdict logic found in the script",
    is.function(env$.Verdict) && is.function(env$.VerdictStatus))
 
 V <- function(genOk = TRUE, ctrlOk = TRUE, fixedOk = TRUE, q1Fail = FALSE,
-              q2Fail = FALSE, powerFloorC = 0.5)
-  env$.Verdict(genOk, ctrlOk, fixedOk, q1Fail, q2Fail, powerFloorC)
+              q2Fail = FALSE, powerFloorC = 0.95, accept = 0.58)
+  env$.Verdict(genOk, ctrlOk, fixedOk, q1Fail, q2Fail, powerFloorC, accept)
 
 ok("clean run with a power floor is PASS", V() == "PASS")
 ok("a failing control is WARN", V(ctrlOk = FALSE) == "WARN")
 ok("a failing generator self-check is WARN", V(genOk = FALSE) == "WARN")
 ok("no power floor is INCONCLUSIVE", V(powerFloorC = NA_real_) == "INCONCLUSIVE")
+ok("a floor of c = 0.75 is INCONCLUSIVE", V(powerFloorC = 0.75) == "INCONCLUSIVE")
+ok("a floor of c = 0.9 is PASS", V(powerFloorC = 0.9) == "PASS")
+ok("a gibbs_spr that never moves is INCONCLUSIVE",
+   V(accept = 0) == "INCONCLUSIVE")
+
+rungs <- c(0.95, 0.90, 0.75, 0.50, 0)
+Floor <- function(...) env$.PowerFloor(rungs, c(...))
+ok("the floor is the closest to exact of an unbroken run of detections",
+   Floor(FALSE, TRUE, TRUE, TRUE, TRUE) == 0.9 &&
+     Floor(TRUE, TRUE, TRUE, TRUE, TRUE) == 0.95)
+ok("a lone detection above a missed rung does not count",
+   Floor(TRUE, FALSE, TRUE, TRUE, TRUE) == 0.75)
+ok("no detection gives no floor",
+   is.na(Floor(FALSE, FALSE, FALSE, FALSE, FALSE)))
+
+Bad <- function(...) {
+  inherits(try(env$.CheckArgs(c(...)), silent = TRUE), "try-error")
+}
+ok("known arguments are accepted",
+   !Bad(character(0)) && !Bad("--quick", "--reps", "600", "--n", "5"))
+ok("a mistyped or incomplete argument stops the run",
+   Bad("--reps=600") && Bad("--quik") && Bad("--sweeps"))
+
+ok("an underpowered FAIL is still FAIL",
+   V(q1Fail = TRUE, powerFloorC = 0.5) == "FAIL")
 ok("gibbs_spr failing is FAIL", V(q1Fail = TRUE) == "FAIL")
 ok("a composite br_* arm failing is FAIL, not PASS", V(q2Fail = TRUE) == "FAIL")
 ok("PASS exits 0", env$.VerdictStatus("PASS") == 0L)
 ok("FAIL exits non-zero", env$.VerdictStatus("FAIL") != 0L)
 ok("WARN exits non-zero", env$.VerdictStatus("WARN") != 0L)
 ok("INCONCLUSIVE exits non-zero", env$.VerdictStatus("INCONCLUSIVE") != 0L)
+
+tracked <- "root/dev/red-team/heavy-tests/gibbs-spr-db-results"
+Dir <- function(quick = FALSE, nTip = 6L, nReps = 5000L, nSweeps = 150L,
+                refMult = 10L)
+  env$.OutDir("root", quick, nTip, nReps, nSweeps, refMult)
+ok("the two documented scales write the tracked verdict",
+   Dir() == tracked && Dir(nReps = 20000L) == tracked)
+ok("--quick does not write the tracked verdict",
+   Dir(quick = TRUE, nReps = 600L, nSweeps = 40L, refMult = 8L) != tracked)
+ok("nor does another --reps, --sweeps, --n or --ref-mult",
+   all(c(Dir(nReps = 600L), Dir(nSweeps = 40L), Dir(nTip = 5L),
+         Dir(refMult = 2L)) != tracked))
+
+toy <- tempfile("stamp")
+dir.create(toy)
+Git <- function(...) {
+  system2("git", c("-C", shQuote(toy), "-c", "core.fsmonitor=false",
+                   "-c", "user.name=t", "-c",
+                   "user.email=t@t", "-c", "core.autocrlf=false", ...),
+          stdout = TRUE, stderr = FALSE)
+}
+invisible(Git("init", "-q"))
+writeLines("a", file.path(toy, "f"))
+invisible(Git("add", "f"))
+invisible(Git("commit", "-q", "--no-verify", "-m", "a"))
+head1 <- Git("rev-parse", "HEAD")
+ok("a clean tree is stamped with its commit", env$.CommitStamp(toy) == head1)
+invisible(Git("config", "core.autocrlf", "input"))
+writeBin(charToRaw("a\r\n"), file.path(toy, "f"))
+ok("rewritten line endings are not dirt", env$.CommitStamp(toy) == head1)
+writeLines("b", file.path(toy, "f"))
+ok("a modified tree is marked dirty",
+   env$.CommitStamp(toy) == paste0(head1, "-dirty"))
+invisible(Git("checkout", "-q", "--", "f"))
+dir.create(file.path(toy, "src"))
+writeLines("x", file.path(toy, "src", "new.cpp"))
+ok("an untracked source file is dirt",
+   env$.CommitStamp(toy) == paste0(head1, "-dirty"))
+ok("outside a repository the commit is unknown",
+   env$.CommitStamp(file.path(toy, "absent")) == "unknown")
+unlink(toy, recursive = TRUE, force = TRUE)
 
 gsrc <- readLines(file.path(hdir, "gibbs-spr-db.R"))
 ok("gibbs-spr-db loads through load-mkprime.R",

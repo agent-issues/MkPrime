@@ -2,24 +2,21 @@
 
 ## What this tests
 
-That `gibbs_spr` is not π-invariant is **already confirmed analytically**, twice
-and independently of this harness (`dev/red-team/proofs/esjd-allocation.md` §Q4,
-plus a separate verifier that rebuilt the argument from source and ruled out
-five defences). The decisive argument needs no simulation: under the flat
-Dirichlet(1,…,1) branch prior (`src/mcmc.cpp:323–324`) the set **E** of trees
-carrying two exactly-equal incident edges is π-null; every accepted `gibbs_spr`
-lands in **E**; therefore `(πK)(E) > 0 = π(E)`.
+The original `gibbs_spr` was **not π-invariant**, confirmed analytically
+(`dev/red-team/proofs/esjd-allocation.md` §Q4). Under the flat Dirichlet(1,…,1)
+branch prior the set **E** of trees carrying two exactly-equal incident edges is
+π-null; every accepted move landed in **E**; therefore `(πK)(E) > 0 = π(E)`.
+`a1ceb37` replaced it with a Metropolis–Hastings kernel
+(`dev/plans/2026-08-12-gibbs-spr-fix-design.md`).
 
-So this harness is deliberately **not** evidence-of-existence. It exists for two
-jobs:
+This harness exists for two jobs:
 
 * **(a) Magnitude.** How far is the sampled distribution from the exact target,
   in units someone can act on — what fraction of posterior samples sit on the
   π-null manifold, and how badly is the branch-length distribution distorted?
-* **(b) Regression gate.** Fail clearly on current behaviour, pass on a
-  corrected kernel. The `spr_fixed_surrogate` arm is what a fixed `gibbs_spr`
-  must reduce to (uniform τ + Jacobian + MH); it passes the same gate, so a
-  green gate after the fix is meaningful rather than vacuous.
+* **(b) Regression gate.** Fail on a non-invariant kernel. The
+  `spr_fixed_surrogate` arm (uniform τ + Jacobian + MH) passes the same gate, so
+  a red gate is meaningful.
 
 It also settles the subsidiary dispute in `hastings-tree-moves.md` §5, which
 called the move "watertight with caveats" on the grounds that the τ = 1/2
@@ -28,20 +25,17 @@ harness's **Q2**.
 
 ### Which code path is driven
 
-The `0.5 * lReg` halving is present in **all three** commit paths:
+`gibbs_spr` has three evaluation paths in `src/mcmc.cpp`, sharing
+`gibbs_spr_plan()` and `gibbs_spr_finish()`:
 
-| Path | Lines | Driven here? |
+| Path | Function | Driven here? |
 |---|---|---|
-| main partial-CL | `src/mcmc.cpp:1463–1466` | **yes** |
-| Q-heterogeneity | `src/mcmc.cpp:1777–1780` | no |
-| full-evaluation fallback (the lines §Q4 cites) | `src/mcmc.cpp:1921–1924` | no |
+| main partial-CL | `gibbs_spr_impl()` | **yes** |
+| Q-heterogeneity | `gibbs_spr_impl_het()` | no |
+| full-evaluation fallback | `gibbs_spr_impl_full()` | no |
 
-The fixture uses no Q-heterogeneity and `coding = "variable"`, so
-`gibbs_spr_impl` (`src/mcmc.cpp:1192–1205`) routes to the **main partial-CL
-path** — the one a default run actually executes. A harness that only exercised
-the fallback would prove less than it looks like it does. Because all three
-paths share the same halving and the same "commit without MH", a fix must be
-applied to all three and re-gated here.
+The fixture uses no Q-heterogeneity and `coding = "variable"`, so it takes the
+**main partial-CL path**, the one a default run executes.
 
 ## Theoretical basis
 
@@ -91,18 +85,15 @@ comparable at equal cost.
 Bias grows and then saturates in B (πKᴮ → the kernel's own stationary law), so B
 is kept moderate and the budget spent on replicates.
 
-### Why β = 0 is decisive for a FAIL, and only for a FAIL
+### What β = 0 can and cannot show
 
-The branch-length map — merge `parentRow` + `sibRow` into their sum, split the
-regraft edge into two halves — is **β-independent**; β touches only the candidate
-weights. A kernel that is not π-invariant at β = 0 is not π-invariant, full stop.
-The converse does not hold, and the magnitude numbers inherit that asymmetry:
-they are distortions of the β = 0 target and need not equal the β = 1 posterior
-distortion. The **π-null mass transfers most directly**, since it is set by the
-acceptance rate and the branch-move dose rather than by the likelihood. A β = 1
-magnitude estimate is obtainable by prior importance sampling (draw from π
-exactly, weight by `exp(logLik)`) and is left as an extension; it cannot change
-the existence verdict.
+At β = 0 every selection weight is 1, so the selection-probability ratio in the
+acceptance is zero and this gate cannot see errors in it
+(`tests/testthat/test-gibbs-spr-candidates.R` covers it). The magnitude numbers
+are distortions of the β = 0 target and need not equal the β = 1 posterior
+distortion. A β = 1 magnitude estimate is obtainable by prior importance
+sampling (draw from π exactly, weight by `exp(logLik)`) and is left as an
+extension.
 
 ### Statistics — and why the topology marginal is the wrong test on its own
 
@@ -152,27 +143,23 @@ about those moves is re-implemented in R.
 | `branch_lengths` | code 4 alone | **positive control** for the branch-fraction statistics | yes |
 | `tbr` | code 17 → `tbr_proposal_impl` | second correct reference, corroborating | no |
 | `spr_fixed_surrogate` | R-level MH on `spr_proposal`, accept at `log U < logHastings` | **gate validity**: the corrected kernel | yes |
-| `weighted_spr` | code 13 | second accused (GSPR-003) | no |
+| `weighted_spr` | code 13 | report-only (GSPR-003) | no |
 | `Rspr_c0.95 … c0.00` | R-level MH accepting at `log U < c · logHastings` | **power ladder** | no |
 
-**Why `spr` is the control.** `spr_proposal_impl` (`src/proposals.cpp:110–166`)
-draws `tau = unif_rand()` (`:121`) and returns
-`logHastings = log(lRegraft) − log(lMerge)` (`:161`). The symmetric fraction
+**Why `spr` is the control.** `spr_proposal_impl()` (`src/proposals.cpp`)
+draws `tau = unif_rand()` and returns
+`logHastings = log(lRegraft) − log(lMerge)`. The symmetric fraction
 density cancels, leaving the Jacobian as the only required term — exactly
-correct. `tbr_proposal_impl` (`src/tree_moves.cpp:492–494`) is a second correct
+correct. `tbr_proposal_impl()` (`src/tree_moves.cpp`) is a second correct
 reference, kept *corroborating rather than gating* only because it is a compound
 move with more surface area (path reversal, the degenerate `x == v` branch that
 consumes an RNG draw and sets `lMergeSub = lSubEdge`), so a deviation there
 would be more ambiguous to attribute.
 
-**`weighted_spr` is not a control.** It is independently confirmed defective as
-**GSPR-003** — it omits the required Jacobian `log(lRegraft) − log(lMerge)`.
-It is included as an independent corroboration arm and **never** enters the
-`gibbs_spr` verdict. (A separate observation, not adjudicated here: its Hastings
-ratio at `src/mcmc.cpp:3116–3119` also substitutes the *sampled* bin's Beta
-density for the bin *mixture*, and `concentration = 2 · nBins`
-(`src/mcmc_state.h:46`) leaves the components heavily overlapping, so there may
-be a second independent error in the same expression.)
+**`weighted_spr` is not a control.** `weighted_spr_impl()` applies the SPR
+merge/split Jacobian (GSPR-003, `36ac030`) and the bin-mixture proposal density
+(`dev/red-team/proofs/weighted-spr-hastings.md`). It is report-only and
+**never** enters the `gibbs_spr` verdict.
 
 **Why the power ladder matters.** `c = 1` is exactly correct; `c < 1` is a
 *smooth, non-atomic* bias of tunable size. It measures the detection floor for
@@ -215,9 +202,10 @@ this dispute started:
    harness is suspect (or the gate cannot certify a fix) and nothing else is
    interpretable.
 2. Otherwise `gibbs_spr` failing any gated statistic → **Q1 = FAIL**.
-3. Otherwise, PASS is reported **only** if the power ladder established a
-   detection floor; without one the verdict is **INCONCLUSIVE**. PASS is never
-   reported without a power statement.
+3. Otherwise, PASS is reported **only** if the power ladder detected the smooth
+   violation at c = 0.90 (`requiredFloorC`) and every larger one, and
+   `gibbs_spr` accepted at least 0.25 of its moves (`requiredAccept`); if not,
+   the verdict is **INCONCLUSIVE**.
 4. `gibbs_spr+br_1to1` or `gibbs_spr+br_1to10` failing → **Q2 = FAIL**, and the verdict is FAIL. Their
    passing is always reported against the ladder's detection floor, never as a
    bare PASS.
@@ -236,41 +224,45 @@ startup. Exactness comes from tiny trees, not long chains.
 * **Small-N (execution check):**
   `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --quick`
   n = 6, 600 replicates, 40 sweeps, 4 800 exact reference draws.
-  **Measured: 36 s** single-threaded (i7-10700). Already decisive on Q1, and
-  its power ladder still establishes a floor (c = 0.50), so quick mode returns
-  PASS rather than INCONCLUSIVE on a corrected kernel — it is a usable
-  post-fix gate on its own.
-* **Headline configuration** (the committed `verdict.txt` is this
-  configuration, re-run on the corrected kernel: PASS, exit 0; the headline FAIL
+  **Measured: 36 s** single-threaded (i7-10700). It can return FAIL, but its
+  power floor (c = 0.50) is too coarse to certify a PASS, so a correct kernel
+  reads INCONCLUSIVE (exit 3).
+* **Headline configuration** (the committed `verdict.txt`):
+  `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --reps 5000 --sweeps 150`
+  The committed file predates the c ≥ 0.9 rule. Its ladder detected c = 0.75
+  but not c = 0.90, so its `PASS` reads **INCONCLUSIVE** under that rule. Ladder
+  seeds are fixed, so expect the same from a rerun at this scale: certifying a
+  PASS needs the full default. It is a rerun on the corrected kernel; the headline FAIL
   on the unfixed kernel is the `verdict.txt` of `30e3f98`, and `a1ceb37`'s was a
   quick-mode 600 × 40 run. A rerun at `f71a19a` gave power floor |relBias|
-  0.092, `gibbs_spr` E[int_frac] bias −0.82 %, KS min p 0.169):
-  `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --reps 5000 --sweeps 150`
-  Estimated ~19 min by linear scaling from the quick run (state construction
-  1.6 ms/replicate; 0.016–0.036 ms per C++ move; 0.28 ms per `weighted_spr`
-  move); **measured 18.8 min** of arm time plus 14 s reference generation.
+  0.092, `gibbs_spr` E[int_frac] bias −0.82 %, KS min p 0.169.
+  **Measured** 18.8 min of arm time plus 14 s reference generation.
   The two most expensive arms are `gibbs_spr+br_1to30` (466 s) and
   `weighted_spr` (212 s); dropping those halves the run.
 * **Full default:** `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R`
   (20 000 replicates, 150 sweeps) — **estimated ~75 min** local, single-threaded.
-  Adds nothing to the Q1 verdict; it buys a lower power floor and tighter
-  composite magnitudes.
+  The scale for a PASS verdict: it buys a lower power floor (not yet measured)
+  and tighter composite magnitudes.
 * Overrides: `--reps N --sweeps B --n NTIP --ref-mult M`.
+* Only the headline and full-default scales write
+  `gibbs-spr-db-results/`; any other run writes to
+  `gibbs-spr-db-local/n…-r…-s…-m…/` (untracked).
 * **Hamilton is not recommended and deliberately not scripted.** Nothing here
-  needs it: Q1 is settled at a few hundred replicates, and Q2's power is
+  needs it: an unfixed kernel fails at a few hundred replicates, and Q2's power is
   replicate-limited rather than wall-clock-limited. If a detection floor an
   order of magnitude below the local one were ever wanted, the ask would be a
   16-task array (one seed per task, `--reps 200000 --sweeps 150`, ~2 h/task),
   each task writing only its per-replicate statistic matrix (~20 MB), so the
   `feedback_no_oversample` /nobackup budget is untouched.
 
-## Measured result (headline run, n = 6, 5 000 replicates, 150 sweeps)
+## Measured result on the unfixed kernel (`30e3f98`; n = 6, 5 000 replicates, 150 sweeps)
 
 `VERDICT: FAIL`. All four reference kernels are indistinguishable from the exact
 target (`spr` p = 0.093, `branch_lengths` p = 0.284, `tbr` p = 0.103,
 `spr_fixed_surrogate` p = 0.15 — all far above α = 2.08e-4), and every one of
 them puts **zero** mass on the π-null set. The detection floor for a *smooth*
-violation is c = 0.75, i.e. |relBias| ≈ 0.09.
+violation is c = 0.75, i.e. |relBias| ≈ 0.09, coarser than the c ≥ 0.9 that a
+PASS now requires.
 
 | Arm | π-null mass | E[`int_frac`] bias | min KS p |
 |---|---|---|---|
@@ -278,13 +270,13 @@ violation is c = 0.75, i.e. |relBias| ≈ 0.09.
 | `gibbs_spr+br_1to1` | 0.6314 | −26.2 % | 0 |
 | `gibbs_spr+br_1to10` | 0.0082 | −6.8 % | 2.3e-21 |
 | `gibbs_spr+br_1to30` | 0.0000 | −0.7 % | not detected |
-| `weighted_spr` (GSPR-003) | 0.0000 | −29.3 % | 0 |
+| `weighted_spr` (before `36ac030`) | 0.0000 | −29.3 % | 0 |
 | `spr` / `branch_lengths` / `tbr` / `spr_fixed_surrogate` | 0.0000 | ≤ 1.2 % | ≥ 0.093 |
 
 Two things to read carefully:
 
 * **The topology marginal is clean for every arm**, including `gibbs_spr`
-  (χ² p = 0.53; TV 0.058 against an H0 baseline of 0.064). A harness that
+  (χ² p = 0.63; TV 0.058 against an H0 baseline of 0.064). A harness that
   checked only topology frequencies would have reported no problem. The defect
   is entirely in the continuous part — exactly the concession `hastings-tree-moves.md`
   §5 made, which is why that concession was not a defence.
@@ -298,9 +290,10 @@ Two things to read carefully:
 
 `dev/red-team/heavy-tests/gibbs-spr-db-results/`:
 
-* `verdict.txt` — headline `VERDICT:`, then blocks in this order: reference
+* `verdict.txt` — headline `VERDICT:` and the `Commit:` that produced it
+  (`-dirty` if tracked files were modified), then blocks in this order: reference
   generator self-check, controls, **gate validity**, Q1, Q2, **magnitude**,
-  power ladder, second accused, limitation, interpretation.
+  power ladder, `weighted_spr`, limitation, interpretation.
 * `summary.rds` — config (including which commit path was driven), per-arm seeds
   and acceptance rates, the per-replicate statistic matrices, topology tables,
   the power ladder and every test result.
@@ -314,15 +307,10 @@ composite rows against the power floor.
 ## What a failure would mean
 
 * **`gibbs_spr` fails, controls and the corrected surrogate pass** — the gate is
-  live and red, as expected on current code. The mechanism fingerprint is a
-  `n_tie` rate near `nCand/(nCand+1)`: the deterministic `0.5 * lReg` split at
-  `src/mcmc.cpp:1463–1466` committed with no MH step and no Jacobian. Ruled-out
-  alternatives: the stale `state->logPrior` (harmless, the prior is flat in the
-  fractions); the two-edge merge alone (`spr` performs the same merge and
-  passes).
-* **Composite arms fail** — the "compensated by separate branch-length moves"
-  defence does not hold, and default runs (`gibbsSpr = TRUE`,
-  `R/MkPrimeMCMC.R:356`) sample something other than the posterior.
+  red: the kernel does not leave π invariant. A non-zero `n_tie` rate means a
+  split is being committed without a drawn τ.
+* **Composite arms fail** — branch-length moves do not compensate, and default
+  runs (`gibbsSpr = TRUE`) sample something other than the posterior.
 * **A control fails** — the harness is the first suspect: non-uniform topology
   generator (checked in-run), a mis-set β, or a state not rebuilt from an exact
   π draw. A genuine defect in `spr` or `beta_simplex` would be a much larger
@@ -330,5 +318,4 @@ composite rows against the power floor.
 * **`spr_fixed_surrogate` fails** — the gate is unusable and must be repaired
   before it can certify any fix; this is why it is gated rather than merely
   reported.
-* **After the fix, `gibbs_spr` still fails** — check that all three commit paths
-  were patched, not just the one the reviewer cited.
+* The other two evaluation paths are not driven here.
