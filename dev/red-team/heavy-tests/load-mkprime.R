@@ -25,7 +25,7 @@
 # Escape hatch: `MKP_ALLOW_COMPILE=1` permits compiling even inside an array
 # task, for the case where you know only one task is running.
 
-.mkpBuildProduct <- "\\.(o|sl|so|dylib|a|dll)$|^symbols\\.rds$"
+.mkpBuildProduct <- "\\.(o|sl|so|dylib|a|dll)(\\.[0-9]+)?$|^symbols\\.rds$"
 
 .MkpStampFile <- function(pkgRoot) file.path(pkgRoot, "src", "mkp-build.dcf")
 
@@ -41,9 +41,8 @@
   )
 }
 
-.MkpShlib <- function(pkgRoot) {
-  shlib <- list.files(file.path(pkgRoot, "src"), "\\.(dll|so|dylib)$")
-  if (length(shlib)) file.path("src", shlib)
+.MkpShlib <- function() {
+  file.path("src", paste0("MkPrime", .Platform$dynlib.ext))
 }
 
 .MkpRCode <- function(pkgRoot) {
@@ -51,15 +50,14 @@
   c(if (length(code)) file.path("R", code), "NAMESPACE")
 }
 
-.MkpMd5 <- function(pkgRoot, files) {
+.MkpMd5 <- function(root, files) {
   files <- sort(files, method = "radix")
-  md5 <- unname(tools::md5sum(file.path(pkgRoot, files)))
+  md5 <- unname(tools::md5sum(file.path(root, files)))
   # Return:
   setNames(md5, files)
 }
 
-.MkpDigest <- function(pkgRoot, files) {
-  md5 <- .MkpMd5(pkgRoot, files)
+.MkpDigest <- function(md5) {
   listing <- tempfile("mkp-digest")
   on.exit(unlink(listing))
   writeLines(paste(md5, names(md5)), listing)
@@ -67,11 +65,36 @@
   unname(tools::md5sum(listing))
 }
 
+# Digest of the headers that LinkingTo packages contribute to the build.
+.MkpLinkedDigest <- function(pkgRoot) {
+  linking <- read.dcf(file.path(pkgRoot, "DESCRIPTION"), "LinkingTo")[[1]]
+  pkgs <- if (!is.na(linking)) {
+    trimws(sub("\\(.*", "", strsplit(linking, ",", fixed = TRUE)[[1]]))
+  }
+  md5 <- lapply(pkgs, function(pkg) {
+    include <- system.file("include", package = pkg)
+    if (!nzchar(include)) return(setNames("missing", pkg))
+    headers <- .MkpMd5(include, list.files(include, recursive = TRUE))
+    # Return:
+    setNames(headers, file.path(pkg, names(headers)))
+  })
+  # Return:
+  .MkpDigest(unlist(md5))
+}
+
+.MkpDigests <- function(root) {
+  c(
+    Inputs = .MkpDigest(.MkpMd5(root, .MkpInputs(root))),
+    Binary = .MkpDigest(.MkpMd5(root, .MkpShlib())),
+    Linked = .MkpLinkedDigest(root),
+    RCode = .MkpDigest(.MkpMd5(root, .MkpRCode(root)))
+  )
+}
+
 # An archive has no .git, so its commit must be supplied by whoever unpacked it.
-.MkpSourceSha <- function(pkgRoot) {
+.MkpSourceSha <- function(pkgRoot, archiveSha = "") {
   if (!file.exists(file.path(pkgRoot, ".git"))) {
-    sha <- Sys.getenv("MKP_BUILD_SHA")
-    return(if (nzchar(sha)) sha else "unknown")
+    return(if (nzchar(archiveSha)) archiveSha else "unknown")
   }
   Git <- function(...) {
     suppressWarnings(system2(
@@ -90,15 +113,10 @@
 
 # Only valid straight after a forced compile: stamping a tree that was merely
 # found built would certify whatever binary happened to be there.
-.WriteMkpStamp <- function(pkgRoot, sha = .MkpSourceSha(pkgRoot)) {
+.WriteMkpStamp <- function(pkgRoot, sha, digests = .MkpDigests(pkgRoot)) {
+  built <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
   write.dcf(
-    list(
-      Sha = sha,
-      Built = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-      Inputs = .MkpDigest(pkgRoot, .MkpInputs(pkgRoot)),
-      Binary = .MkpDigest(pkgRoot, .MkpShlib(pkgRoot)),
-      RCode = .MkpDigest(pkgRoot, .MkpRCode(pkgRoot))
-    ),
+    c(list(Sha = sha, Built = built), as.list(digests)),
     .MkpStampFile(pkgRoot)
   )
 }
@@ -107,7 +125,7 @@
   stampFile <- .MkpStampFile(pkgRoot)
   if (!file.exists(stampFile)) return(NULL)
   stamp <- tryCatch(read.dcf(stampFile), error = function(e) NULL)
-  fields <- c("Sha", "Built", "Inputs", "Binary", "RCode")
+  fields <- c("Sha", "Built", "Inputs", "Binary", "Linked", "RCode")
   if (is.null(stamp) || nrow(stamp) != 1 || !all(fields %in% colnames(stamp))) {
     return(NULL)
   }
@@ -117,18 +135,19 @@
 
 .MkpCompiledAndCurrent <- function(pkgRoot = ".") {
   stamp <- .ReadMkpStamp(pkgRoot)
-  shlib <- .MkpShlib(pkgRoot)
+  if (is.null(stamp) || !file.exists(file.path(pkgRoot, .MkpShlib()))) {
+    return(FALSE)
+  }
+  compiled <- c("Inputs", "Binary", "Linked")
   # Return:
-  !is.null(stamp) && length(shlib) > 0 &&
-    identical(stamp[["Binary"]], .MkpDigest(pkgRoot, shlib)) &&
-    identical(stamp[["Inputs"]], .MkpDigest(pkgRoot, .MkpInputs(pkgRoot)))
+  identical(stamp[compiled], .MkpDigests(pkgRoot)[compiled])
 }
 
 # One line naming the commit the shared object was built from.
 MkpBuildLabel <- function(pkgRoot = ".") {
   stamp <- .ReadMkpStamp(pkgRoot)
   if (is.null(stamp)) return("no build record")
-  sameR <- identical(stamp[["RCode"]], .MkpDigest(pkgRoot, .MkpRCode(pkgRoot)))
+  sameR <- identical(stamp["RCode"], .MkpDigests(pkgRoot)["RCode"])
   # Return:
   paste0(
     "built from ", stamp[["Sha"]], " at ", stamp[["Built"]],
@@ -165,32 +184,52 @@ AssertMkpCurrent <- function(pkgRoot = ".") {
 }
 
 # Compile from scratch, whatever the timestamps say, and record what was built.
-BuildMkPrime <- function(pkgRoot = ".", quiet = FALSE) {
+#
+# The compile runs in a private copy, and the record describes that copy: a
+# second build, or an edit to the tree, cannot slip an object or a source into
+# it, and anything that no longer matches the tree reads as stale.
+BuildMkPrime <- function(pkgRoot = ".", quiet = FALSE,
+                         archiveSha = Sys.getenv("MKP_BUILD_SHA")) {
   if (!requireNamespace("pkgbuild", quietly = TRUE)) {
     stop("Building MkPrime requires the pkgbuild package.", call. = FALSE)
   }
-  unlink(.MkpStampFile(pkgRoot))
-  pkgbuild::clean_dll(pkgRoot)
-  # make would reuse an object file that postdates its source.
-  left <- list.files(
-    file.path(pkgRoot, "src"), .mkpBuildProduct, recursive = TRUE
-  )
-  if (length(left)) {
-    stop("Could not remove old build products: ", toString(left), call. = FALSE)
+  sha <- .MkpSourceSha(pkgRoot, archiveSha)
+  copy <- tempfile("mkp-build")
+  on.exit(unlink(copy, recursive = TRUE))
+  files <- c(.MkpInputs(pkgRoot), .MkpRCode(pkgRoot))
+  for (folder in unique(dirname(file.path(copy, files)))) {
+    dir.create(folder, recursive = TRUE, showWarnings = FALSE)
+  }
+  if (!all(file.copy(file.path(pkgRoot, files), file.path(copy, files)))) {
+    stop("Could not copy the sources to ", copy, call. = FALSE)
   }
 
-  before <- .MkpMd5(pkgRoot, .MkpInputs(pkgRoot))
-  pkgbuild::compile_dll(pkgRoot, force = TRUE, quiet = quiet)
-  after <- .MkpMd5(pkgRoot, .MkpInputs(pkgRoot))
-  # compile_dll() regenerates RcppExports.cpp before it compiles.
-  generated <- "src/RcppExports.cpp"
-  if (!identical(
-    before[setdiff(names(before), generated)],
-    after[setdiff(names(after), generated)]
-  )) {
-    stop("Sources changed while MkPrime was compiling; rebuild.", call. = FALSE)
+  pkgbuild::compile_dll(copy, force = TRUE, quiet = quiet)
+
+  # compile_dll() regenerates these; keep the tree's own if only line endings
+  # differ, so that a build does not dirty a git checkout.
+  for (file in c("src/RcppExports.cpp", "R/RcppExports.R")) {
+    made <- file.path(copy, file)
+    own <- file.path(pkgRoot, file)
+    if (!file.exists(made)) next
+    if (file.exists(own) && identical(readLines(own), readLines(made))) {
+      file.copy(own, made, overwrite = TRUE)
+    } else {
+      file.copy(made, own, overwrite = TRUE)
+    }
   }
-  .WriteMkpStamp(pkgRoot)
+
+  digests <- .MkpDigests(copy)
+  unlink(.MkpStampFile(pkgRoot))
+  # Rename into place: overwriting would corrupt a job that has it mapped.
+  shlib <- file.path(pkgRoot, .MkpShlib())
+  incoming <- paste0(shlib, ".", Sys.getpid())
+  on.exit(unlink(incoming), add = TRUE)
+  if (!file.copy(file.path(copy, .MkpShlib()), incoming) ||
+        !file.rename(incoming, shlib)) {
+    stop("Could not replace ", shlib, call. = FALSE)
+  }
+  .WriteMkpStamp(pkgRoot, sha, digests)
   AssertMkpCurrent(pkgRoot)
 }
 
@@ -207,7 +246,7 @@ LoadMkPrime <- function(pkgRoot = ".") {
 
   if (!.MkpCompiledAndCurrent(pkgRoot)) {
     inArray <- nzchar(Sys.getenv("SLURM_ARRAY_TASK_ID"))
-    if (inArray && !nzchar(Sys.getenv("MKP_ALLOW_COMPILE"))) {
+    if (inArray && Sys.getenv("MKP_ALLOW_COMPILE") != "1") {
       stop(
         "Refusing to compile inside SLURM array task ",
         Sys.getenv("SLURM_ARRAY_TASK_ID"), ".\n",
@@ -223,7 +262,8 @@ LoadMkPrime <- function(pkgRoot = ".") {
         call. = FALSE
       )
     }
-    BuildMkPrime(pkgRoot, quiet = TRUE)
+    # MKP_BUILD_SHA may be left over from another build, so is not trusted here.
+    BuildMkPrime(pkgRoot, quiet = TRUE, archiveSha = "")
   }
 
   # compile = FALSE: a re-stamped but unchanged source must not start a compile.

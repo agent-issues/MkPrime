@@ -4,9 +4,8 @@
 # Run from the repository root:
 #   Rscript dev/red-team/heavy-tests/test-load-mkprime.R
 #
-# Nothing here compiles or loads MkPrime: the point is exactly that the guard
-# decides BEFORE any compilation would start, so it can be exercised against
-# fabricated src/ trees.
+# MkPrime itself is never compiled or loaded: the guard is exercised against
+# fabricated src/ trees, and the build against a one-function toy package.
 
 source("dev/red-team/heavy-tests/load-mkprime.R")
 
@@ -31,7 +30,7 @@ MakeTree <- function(shlib = TRUE, stamp = shlib) {
   Write(root, "src/mcmc.cpp", "int main() { return 0; }", "2026-01-01")
   Write(root, "src/Makevars", "PKG_CXXFLAGS = -O2", "2026-01-01")
   Write(root, "inst/include/MkPrime/k.h", "#define K 1", "2026-01-01")
-  if (shlib) Write(root, "src/MkPrime.so", "binary", "2026-02-01")
+  if (shlib) Write(root, .MkpShlib(), "binary", "2026-02-01")
   if (stamp) .WriteMkpStamp(root, sha = "abc123")
   # Return:
   root
@@ -72,7 +71,7 @@ ok("a leftover source file is stale",
      Changed("src/deleted.cpp", "int f() { return 0; }", "2025-12-01")
    ))
 ok("a swapped shared object is stale",
-   !.MkpCompiledAndCurrent(Changed("src/MkPrime.so", "other", "2026-04-01")))
+   !.MkpCompiledAndCurrent(Changed(.MkpShlib(), "other", "2026-04-01")))
 ok("a shared object with no build record is stale",
    !.MkpCompiledAndCurrent(MakeTree(stamp = FALSE)))
 ok("a truncated build record is stale",
@@ -86,12 +85,9 @@ ok("the build record names its commit", grepl("abc123", MkpBuildLabel(built)))
 ok("the label flags R code changed since the build",
    grepl("R code has changed",
          MkpBuildLabel(Changed("R/a.R", "a <- 2", "2025-12-01"))))
-ok("an archive's commit comes from MKP_BUILD_SHA", {
-  Sys.setenv(MKP_BUILD_SHA = "def456")
-  sha <- .MkpSourceSha(built)
-  Sys.unsetenv("MKP_BUILD_SHA")
-  sha == "def456" && .MkpSourceSha(built) == "unknown"
-})
+ok("a tree with no .git is labelled with the commit it is given",
+   .MkpSourceSha(built, "def456") == "def456" &&
+     .MkpSourceSha(built) == "unknown")
 ok("AssertMkpCurrent passes a current tree",
    is.null(suppressMessages(AssertMkpCurrent(built))))
 ok("AssertMkpCurrent stops on a stale tree",
@@ -130,9 +126,12 @@ ok("points at the dependency submission too",
 # Outside an array — a login node, or a single task — nothing is refused,
 # because there is no sibling to race with.
 WouldCompile <- function(root, arrayTask, allowCompile) {
-  build <- BuildMkPrime
-  on.exit(BuildMkPrime <<- build)
-  BuildMkPrime <<- function(...) stop("reached the compiler")
+  env <- environment(LoadMkPrime)
+  build <- env$BuildMkPrime
+  on.exit(assign("BuildMkPrime", build, envir = env))
+  assign(
+    "BuildMkPrime", function(...) stop("reached the compiler"), envir = env
+  )
   Sys.setenv(SLURM_ARRAY_TASK_ID = arrayTask, MKP_ALLOW_COMPILE = allowCompile)
   # Return:
   tryCatch(LoadMkPrime(root), error = conditionMessage) ==
@@ -146,6 +145,76 @@ ok("outside an array a stale tree is recompiled",
    WouldCompile(stale, arrayTask = "", allowCompile = ""))
 Sys.unsetenv("SLURM_ARRAY_TASK_ID")
 Sys.unsetenv("MKP_ALLOW_COMPILE")
+
+# A linked package's headers are compiled in too.
+lib <- tempfile("lib")
+Write(lib, "hdr/DESCRIPTION", c("Package: hdr", "Version: 1.0"), "2026-01-01")
+Write(lib, "hdr/include/h.h", "#define H 1", "2026-01-01")
+oldPaths <- .libPaths()
+.libPaths(c(lib, oldPaths))
+linked <- MakeTree(shlib = TRUE, stamp = FALSE)
+Write(linked, "DESCRIPTION", c("Package: MkPrime", "LinkingTo: hdr (>= 1.0)"),
+      "2026-01-01")
+.WriteMkpStamp(linked, sha = "abc123")
+ok("unchanged LinkingTo headers are current", .MkpCompiledAndCurrent(linked))
+Write(lib, "hdr/include/h.h", "#define H 2", "2025-12-01")
+ok("a changed LinkingTo header is stale", !.MkpCompiledAndCurrent(linked))
+.libPaths(oldPaths)
+
+# A real package whose compiled `val()` returns `K` from its header.
+RealTree <- function(makevars = "") {
+  root <- tempfile("real")
+  Write(root, "DESCRIPTION", c(
+    "Package: MkPrime", "Version: 0.0.1", "Title: Toy", "Description: Toy.",
+    "Author: Nobody", "Maintainer: Nobody <no@example.com>", "License: GPL-3"
+  ), "2026-01-01")
+  Write(root, "NAMESPACE", "useDynLib(MkPrime, val)", "2026-01-01")
+  Write(root, "R/val.R", "Val <- function() .Call(val)", "2026-01-01")
+  Write(root, "src/val.c", c(
+    "#include <Rinternals.h>", "#include \"../inst/include/MkPrime/k.h\"",
+    "SEXP val(void) { return ScalarInteger(K); }"
+  ), "2026-01-01")
+  Write(root, "src/Makevars", makevars, "2026-01-01")
+  Write(root, "inst/include/MkPrime/k.h", "#define K 1", "2026-01-01")
+  # Return:
+  root
+}
+Build <- function(root) {
+  tryCatch(suppressMessages(BuildMkPrime(root, quiet = TRUE)),
+           error = conditionMessage)
+}
+
+real <- RealTree()
+# An object newer than its source, as a killed or concurrent build leaves.
+Write(real, "src/val.o", "not an object file", "2027-01-01")
+ok("a build ignores objects already in src/",
+   is.null(Build(real)) && .MkpCompiledAndCurrent(real))
+Sys.setFileTime(file.path(real, "src", "val.c"), as.POSIXct("2027-01-01"))
+shlib <- file.path(real, .MkpShlib())
+before <- file.info(shlib)[c("mtime", "size")]
+Sys.setenv(SLURM_ARRAY_TASK_ID = "3")
+LoadMkPrime(real)
+Sys.unsetenv("SLURM_ARRAY_TASK_ID")
+ok("an array task loads a current tree without compiling",
+   asNamespace("MkPrime")$Val() == 1L &&
+     identical(before, file.info(shlib)[c("mtime", "size")]))
+
+edited <- RealTree()
+header <- normalizePath(file.path(edited, "inst/include/MkPrime/k.h"), "/")
+Write(edited, "src/Makevars", c(
+  "all: $(SHLIB) edit", "edit:",
+  sprintf("\techo '#define K 2' > '%s'", header)
+), "2026-01-01")
+msg <- Build(edited)
+ok("a source edited during the compile leaves the tree stale",
+   readLines(header) == "#define K 2" && grepl("not built from", msg) &&
+     !.MkpCompiledAndCurrent(edited))
+
+broken <- RealTree()
+Build(broken)
+Write(broken, "src/val.c", "syntax error", "2026-01-01")
+Build(broken)
+ok("a failed build leaves the tree stale", !.MkpCompiledAndCurrent(broken))
 
 # A missing pkgbuild also makes pkgload unloadable.
 requireNamespace <- function(...) FALSE
