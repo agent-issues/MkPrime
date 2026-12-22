@@ -80,6 +80,34 @@ test_that("a parallel run computes its tree ESS on its share of minEss (#355)", 
   expect_false(shared$converged)
 })
 
+test_that("a worker's tree tier ignores maxRhat, which only the parent can check (#504)", {
+  skip_if_not_installed("TreeDist")
+  set.seed(504)
+  n <- 2000L
+  run <- list(
+    samples = matrix(rnorm(2L * n), n, 2L,
+                     dimnames = list(NULL, c("tree_length", "rate_log_sd"))),
+    saved_idx = n,
+    tree_samples = lapply(seq_len(n), function(i) ape::rtree(12L)),
+    tree_saved_idx = n
+  )
+  check <- function(maxRhat, essRuns, minTreeEss = 700) {
+    .CheckConvergence(list(run), colnames(run$samples),
+                      list(minEss = 100, maxRhat = maxRhat,
+                           minTreeEss = minTreeEss),
+                      essRuns = essRuns)
+  }
+  without <- check(NULL, 2L)
+  expect_identical(without$treeEssPrecision, "fine")
+  with <- check(1.01, 2L)
+  expect_identical(with$treeEssPrecision, "fine")
+  expect_true(with$treeEss >= 700)
+  # The stop rule keeps maxRhat, so the worker leaves the decision to the parent.
+  expect_false(with$converged)
+  # A single pooled check still needs R-hat for the fine tier.
+  expect_false(identical(check(1.01, 1L)$treeEssPrecision, "fine"))
+})
+
 test_that("maxTime bounds a sequential job without maxRhat (#356)", {
   tree <- ape::read.tree(text = "((t1:0.1,t2:0.2):0.15,(t3:0.1,t4:0.3):0.2);")
   mat <- matrix(c(0, 1, 0, 1, 0, 0, 1, 1), 4, 2,
