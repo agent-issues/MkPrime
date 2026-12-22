@@ -5,6 +5,7 @@
 src/*.o
 src/*.so
 src/*.dll
+src/mkp-build.dcf
 src/RcppExports.cpp
 src/symbols.rds
 

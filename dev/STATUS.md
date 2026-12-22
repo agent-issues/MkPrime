@@ -366,8 +366,23 @@ same principle; see `findings.md`.
 
 **Deploy note (Hamilton).** GitHub auth is dead on the cluster (SSH publickey
 denied; HTTPS creds empty) and `/nobackup` had purged the stale `mkp-source`
-worktree — so deploy is **auth-free**: `git archive <sha> | scp | extract` into
-`${SRC}`, then a login-node `pkgload::load_all` to build the `.so`. NOT `git pull`.
+worktree — so deploy is **auth-free**, by `git archive`, NOT `git pull`. Unpack into
+an **empty** `${SRC}`: extracting over an old tree keeps files the new commit
+deleted. Results live under `${SRC}`, so move the old tree aside rather than
+deleting it, and only while no job is using it:
+
+```bash
+git archive -o mkp.tar <sha>                       # local; then scp to ${RT}
+cd "${RT}" && mv mkp-source "mkp-source.$(date +%Y%m%dT%H%M%S)"
+mkdir mkp-source && tar -xf mkp.tar -C mkp-source && cd mkp-source
+MKP_BUILD_SHA=$(git get-tar-commit-id < ../mkp.tar) \
+  sbatch --parsable dev/red-team/heavy-tests/submit-build.sh
+```
+
+The build always compiles from scratch and records the commit, with digests of the
+sources and the `.so`, in `src/mkp-build.dcf`. The heavy tests compare digests, not
+timestamps (an archive's are commit times), and a bare `pkgload::load_all` leaves no
+record, so the guards refuse it.
 
 **Tracked cache bug — NOW IN SCOPE (pre-existing) = freeze Bug B.**
 `test-marginal-k-cache-option-a.R` "NNI (case 5) refreshes the cache" FAILS

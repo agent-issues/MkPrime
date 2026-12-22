@@ -68,7 +68,8 @@ Before sbatch, **pre-build on the login node** per the
 cd /nobackup/${USER}/mkp-study/red-team/mkp-source
 module load r/4.5.1 && module load gcc/14.2 || true
 R_LIBS_USER=/nobackup/${USER}/mkp-study/red-team/lib \
-  Rscript -e 'devtools::load_all(".")'
+  MKP_BUILD_SHA=<commit> Rscript -e \
+  'source("dev/red-team/heavy-tests/load-mkprime.R"); BuildMkPrime()'
 A1=$(sbatch --parsable --export=ALL,BATCH=1 dev/red-team/heavy-tests/submit-marginal-k-sbc.sh)
 sbatch --dependency=afterany:${A1} --export=ALL,BATCH=1 dev/red-team/heavy-tests/submit-marginal-k-agg.sh
 ```

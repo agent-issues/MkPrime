@@ -16,7 +16,8 @@
 # cost); size it from a smoke before relying on it.
 #
 # IMPORTANT: pre-build the package once before submitting:
-#   cd ${SRC} && Rscript -e 'devtools::load_all(".")'
+#   cd ${SRC} && MKP_BUILD_SHA=<commit> Rscript -e \
+#   'source("dev/red-team/heavy-tests/load-mkprime.R"); BuildMkPrime()'
 # (avoids race in shared src/ directory if re-submitted alongside other jobs)
 
 set -euo pipefail
