@@ -230,29 +230,20 @@ startup. Exactness comes from tiny trees, not long chains.
   optimized build), over half of it in `weighted_spr`. It can return FAIL, but its
   power floor (c = 0.50) is too coarse to certify a PASS, so a correct kernel
   reads INCONCLUSIVE (exit 3).
-* **Headline configuration** (the committed `verdict.txt`):
-  `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --reps 5000 --sweeps 150`
-  The committed file predates the c ≥ 0.9 rule. Its ladder detected c = 0.75
-  but not c = 0.90, so its `PASS` reads **INCONCLUSIVE** under that rule. Ladder
-  seeds are fixed, so expect the same from a rerun at this scale: certifying a
-  PASS needs the full default. It is a rerun on the corrected kernel; the headline FAIL
-  on the unfixed kernel is the `verdict.txt` of `30e3f98`, and `a1ceb37`'s was a
-  quick-mode 600 × 40 run. A rerun at `f71a19a` gave power floor |relBias|
-  0.092, `gibbs_spr` E[int_frac] bias −0.82 %, KS min p 0.169.
-  **Measured** 18.8 min of arm time plus 14 s reference generation.
-  The two most expensive arms are `gibbs_spr+br_1to30` (466 s) and
-  `weighted_spr` (212 s). That timing no longer holds: a 200-replicate probe
-  projects about 1.5 h at this scale.
-* **Full default:** `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R`
-  (20 000 replicates, 150 sweeps) — **projected ~6 h** local, single-threaded
-  (optimized build, scaled from 200 replicates): ~1.3 h in the gated arms and
-  the ladder, the rest report-only arms, mostly `weighted_spr` and `br_1to30`.
-  The scale for a PASS verdict. With the fixed ladder seeds it detects
-  c = 0.95 (p = 3.9e-7), 0.90 (7.3e-15) and 0.75 (c = 0.50 and 0.00 were not
-  rerun). Across other seeds c = 0.90 was detected 8/8 at 20 000 replicates and
-  15/20 at 5 000; c = 0.95 6/8 at 20 000.
+* **Full default** (the committed `verdict.txt`):
+  `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R`
+  (20 000 replicates, 150 sweeps). `PASS` at `a61d4fe`, on the corrected kernel.
+  **Measured: 7.5 h** single-threaded (i7-10700, optimized build): 1.4 h in the
+  gated arms and the ladder, the rest report-only arms, mostly `weighted_spr`
+  and `gibbs_spr+br_1to30`.
+  The scale for a PASS verdict: the ladder detects c = 0.95 (p = 3.9e-7) and
+  every rung below. Across other seeds c = 0.90 was detected 8/8 at 20 000
+  replicates and 15/20 at 5 000; c = 0.95 6/8 at 20 000.
+* **5 000 replicates:** `--reps 5000 --sweeps 150`. With the fixed ladder seeds
+  it misses c = 0.90, so a correct kernel reads INCONCLUSIVE. It writes the same
+  directory as the full default: do not commit its verdict over that one.
 * Overrides: `--reps N --sweeps B --n NTIP --ref-mult M`.
-* Only the headline and full-default scales write
+* Only the 5 000-replicate and full-default scales write
   `gibbs-spr-db-results/`; any other run writes to
   `gibbs-spr-db-local/n…-r…-s…-m…/` (untracked).
 * **Hamilton is not recommended and deliberately not scripted.** Nothing here
