@@ -27,14 +27,16 @@ An object of class \code{MkpDiagnostics}, a list with components:
 \item \code{minEss}: Scalar minimum ESS across \strong{scalar} parameters.
 Individual kPrime values are discrete nuisance parameters that are
 marginalized over, so they are excluded from the summary minimum
-to avoid blocking convergence (see M-098).
+to avoid blocking convergence (see M-098), as are parameters no move
+updates. \code{NA} if any other parameter is constant.
 \item \code{rhat}: Named numeric vector of R-hat values per parameter
 (only if \code{nRuns >= 2}; \code{NULL} otherwise).
 \item \code{maxRhat}: Scalar maximum R-hat across scalar parameters (or \code{NA}
 if single run). kPrime excluded for the same reason as \code{minEss}.
 \item \code{treeEss}: Named numeric vector with \code{frechetCorrelationESS} and
 \code{medianPseudoESS} (or \code{NULL} if not computed).
-\code{frechetCorrelationESS} is \code{NA} unless \code{frechetESS = TRUE}.
+\code{frechetCorrelationESS} is \code{NA} unless \code{frechetESS = TRUE}; both are
+\code{NA} if any run sampled a single topology.
 }
 }
 \description{

@@ -88,7 +88,7 @@ test_that("a resume keeps a window that grew", {
                 "without stabilisation|minEss")
   expect_gt(readRDS(job$checkpointFile)$runs[[1]]$conv_size, 40L)
 
-  window <- .ResumedWindow(dir, fx$pd, 1100L)
+  window <- allow_warning(.ResumedWindow(dir, fx$pd, 1100L), "minEss")
   expect_identical(nrow(window), 100L)
 })
 
@@ -111,7 +111,11 @@ test_that("a converged run is not run again", {
   expect_identical(nrow(ReadMkLog(file.path(dir, "job.log"))), 20L)
 
   # A stricter minEss is a reason to run on.
-  raised <- ResumeMkPrime(ckp, fx$pd, mcmc = list(nIter = 400L, minEss = 1e6))
+  expect_warning(
+    raised <- ResumeMkPrime(ckp, fx$pd,
+                            mcmc = list(nIter = 400L, minEss = 1e6)),
+    "minEss"
+  )
   expect_identical(raised$stop_reason, "max_iter")
   expect_equal(raised$actual_iter, 400)
 })
