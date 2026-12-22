@@ -379,8 +379,8 @@ MKP_BUILD_SHA=$(git get-tar-commit-id < ../mkp.tar) \
   sbatch --parsable dev/red-team/heavy-tests/submit-build.sh
 ```
 
-The build always compiles from scratch and records the commit, with digests of the
-sources and the `.so`, in `src/mkp-build.dcf`. The heavy tests compare digests, not
+The build always compiles from scratch and records the commit, with a digest of the
+sources and the `.so`, in `src/mkp-build.dcf`. The heavy tests compare that digest, not
 timestamps (an archive's are commit times), and a bare `pkgload::load_all` leaves no
 record, so the guards refuse it.
 
