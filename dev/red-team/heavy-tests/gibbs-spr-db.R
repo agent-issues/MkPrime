@@ -60,7 +60,7 @@
 #   can run away. Cost is the fixed reps x sweeps product printed at startup.
 #
 # Usage
-#   Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --quick     # <= 60 s; too
+#   Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --quick     # minutes; too
 #                                             # weak to certify a PASS
 #   Rscript dev/red-team/heavy-tests/gibbs-spr-db.R             # full, local
 #   ... [--reps N] [--sweeps B] [--n NTIP] [--ref-mult M]

@@ -205,7 +205,9 @@ this dispute started:
 3. Otherwise, PASS is reported **only** if the power ladder detected the smooth
    violation at c = 0.90 (`requiredFloorC`) and every larger one, and
    `gibbs_spr` accepted at least 0.25 of its moves (`requiredAccept`); if not,
-   the verdict is **INCONCLUSIVE**.
+   the verdict is **INCONCLUSIVE**. Why 0.25: at 20 000 replicates c = 0.90 is
+   still detected 6/6 with the ladder's accepted moves cut to the equivalent of
+   0.26 acceptance, and 6/6 at about 0.11.
 4. `gibbs_spr+br_1to1` or `gibbs_spr+br_1to10` failing → **Q2 = FAIL**, and the verdict is FAIL. Their
    passing is always reported against the ladder's detection floor, never as a
    bare PASS.
@@ -224,7 +226,8 @@ startup. Exactness comes from tiny trees, not long chains.
 * **Small-N (execution check):**
   `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --quick`
   n = 6, 600 replicates, 40 sweeps, 4 800 exact reference draws.
-  **Measured: 36 s** single-threaded (i7-10700). It can return FAIL, but its
+  **Measured: 161–274 s** single-threaded (i7-10700,
+  optimized build), about two-thirds of it in `weighted_spr`. It can return FAIL, but its
   power floor (c = 0.50) is too coarse to certify a PASS, so a correct kernel
   reads INCONCLUSIVE (exit 3).
 * **Headline configuration** (the committed `verdict.txt`):
@@ -238,11 +241,17 @@ startup. Exactness comes from tiny trees, not long chains.
   0.092, `gibbs_spr` E[int_frac] bias −0.82 %, KS min p 0.169.
   **Measured** 18.8 min of arm time plus 14 s reference generation.
   The two most expensive arms are `gibbs_spr+br_1to30` (466 s) and
-  `weighted_spr` (212 s); dropping those halves the run.
+  `weighted_spr` (212 s). That timing no longer holds: a 200-replicate probe
+  projects about 3 h at this scale, mostly `weighted_spr`.
 * **Full default:** `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R`
-  (20 000 replicates, 150 sweeps) — **estimated ~75 min** local, single-threaded.
-  The scale for a PASS verdict: it buys a lower power floor (not yet measured)
-  and tighter composite magnitudes.
+  (20 000 replicates, 150 sweeps) — **projected ~13 h** local, single-threaded
+  (optimized build, scaled from 200 replicates), of which the gated arms and the
+  ladder are under 3 h; the rest is report-only arms, mostly `weighted_spr` and
+  `br_1to30`.
+  The scale for a PASS verdict. With the fixed ladder seeds it detects
+  c = 0.95 (p = 3.9e-7), 0.90 (7.3e-15) and 0.75 (c = 0.50 and 0.00 were not
+  rerun). Across other seeds c = 0.90 was detected 8/8 at 20 000 replicates and
+  15/20 at 5 000; c = 0.95 6/8 at 20 000.
 * Overrides: `--reps N --sweeps B --n NTIP --ref-mult M`.
 * Only the headline and full-default scales write
   `gibbs-spr-db-results/`; any other run writes to

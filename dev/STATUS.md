@@ -20,8 +20,9 @@ committed split fraction is drawn `tau ~ U(0,1)`, and acceptance carries the
 selection-weight ratio, the prior ratio, and the SPR Jacobian
 `log(lReg) − log(lMerge)`. All three evaluation paths (partial-CL, Q-het,
 full fallback) share one plan/selection/MH/commit implementation. Gate
-`dev/red-team/heavy-tests/gibbs-spr-db.R --quick`: FAIL → PASS (π-null tie
-mass 1.0000 → 0.0000); deterministic candidate-set symmetry test in
+`dev/red-team/heavy-tests/gibbs-spr-db.R`; the fix took π-null tie mass
+1.0000 → 0.0000 (`--quick` reads at best INCONCLUSIVE, so a PASS needs the full
+default run); deterministic candidate-set symmetry test in
 `tests/testthat/test-gibbs-spr-candidates.R`. **Pre-fix free-topology runs
 with `gibbsSpr = TRUE` sampled a distorted branch-fraction/topology joint**
 (adjacent fractions pulled toward equality; magnitude quantified in the gate
