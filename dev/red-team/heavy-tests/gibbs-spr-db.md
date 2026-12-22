@@ -226,8 +226,8 @@ startup. Exactness comes from tiny trees, not long chains.
 * **Small-N (execution check):**
   `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --quick`
   n = 6, 600 replicates, 40 sweeps, 4 800 exact reference draws.
-  **Measured: 161–274 s** single-threaded (i7-10700,
-  optimized build), about two-thirds of it in `weighted_spr`. It can return FAIL, but its
+  **Measured: 128 s** single-threaded (i7-10700,
+  optimized build), over half of it in `weighted_spr`. It can return FAIL, but its
   power floor (c = 0.50) is too coarse to certify a PASS, so a correct kernel
   reads INCONCLUSIVE (exit 3).
 * **Headline configuration** (the committed `verdict.txt`):
@@ -242,12 +242,11 @@ startup. Exactness comes from tiny trees, not long chains.
   **Measured** 18.8 min of arm time plus 14 s reference generation.
   The two most expensive arms are `gibbs_spr+br_1to30` (466 s) and
   `weighted_spr` (212 s). That timing no longer holds: a 200-replicate probe
-  projects about 3 h at this scale, mostly `weighted_spr`.
+  projects about 1.5 h at this scale.
 * **Full default:** `Rscript dev/red-team/heavy-tests/gibbs-spr-db.R`
-  (20 000 replicates, 150 sweeps) — **projected ~13 h** local, single-threaded
-  (optimized build, scaled from 200 replicates), of which the gated arms and the
-  ladder are under 3 h; the rest is report-only arms, mostly `weighted_spr` and
-  `br_1to30`.
+  (20 000 replicates, 150 sweeps) — **projected ~6 h** local, single-threaded
+  (optimized build, scaled from 200 replicates): ~1.3 h in the gated arms and
+  the ladder, the rest report-only arms, mostly `weighted_spr` and `br_1to30`.
   The scale for a PASS verdict. With the fixed ladder seeds it detects
   c = 0.95 (p = 3.9e-7), 0.90 (7.3e-15) and 0.75 (c = 0.50 and 0.00 were not
   rerun). Across other seeds c = 0.90 was detected 8/8 at 20 000 replicates and
