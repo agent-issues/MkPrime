@@ -21,30 +21,21 @@ stopifnot(dir.exists(DATA_ROOT))
 trees <- sprintf("tree_%02d", 1:26)
 reps  <- sprintf("rep_%02d", 1:10)
 
+# Number of distinct states among a character's tokens. A polymorphism such as
+# "{01}" or "(0,1)" contributes each of its one-symbol states.
+.KObs <- function(toks) {
+  toks <- toks[!toks %in% c("?", "-", "")]
+  if (!length(toks)) return(0L)
+  length(unique(unlist(strsplit(gsub("[(){}, ]", "", toks), ""))))
+}
+
 # kObs of a single .nex file (one character).
 .KObsFile <- function(path) {
   chars <- tryCatch(TreeTools::ReadCharacters(path), error = function(e) NULL)
   if (is.null(chars)) return(NA_integer_)
   # ReadCharacters returns a tip x char matrix; under one-char files it
   # may collapse — handle both shapes.
-  if (is.matrix(chars)) {
-    apply(chars, 2, function(col) {
-      toks <- col[!col %in% c("?", "-", "")]
-      if (!length(toks)) return(0L)
-      isPoly <- grepl("[(){},]", toks)
-      states <- character(0)
-      if (any(!isPoly)) states <- c(states, toks[!isPoly])
-      if (any(isPoly)) {
-        states <- c(states, unlist(strsplit(gsub("[(){},]", " ",
-                                                  toks[isPoly]), "\\s+")))
-      }
-      length(unique(states[nzchar(states)]))
-    })
-  } else {
-    toks <- chars[!chars %in% c("?", "-", "")]
-    if (!length(toks)) return(0L)
-    length(unique(toks))
-  }
+  if (is.matrix(chars)) apply(chars, 2, .KObs) else .KObs(chars)
 }
 
 cat("Computing kObs for 26 trees × 10 reps...\n")

@@ -18,8 +18,14 @@
 # Runs in ~ minutes on a workstation. Standalone Rscript, NOT wired into
 # testthat (per repo convention for dev/red-team/heavy-tests/).
 #
+# Needs `coda` (a Suggests of the package).
+#
 # Usage (from the package root):
-#   Rscript dev/red-team/heavy-tests/funnel-stress-hyperprior-sigma.R
+#   timeout 2700 Rscript dev/red-team/heavy-tests/funnel-stress-hyperprior-sigma.R
+
+if (!requireNamespace("coda", quietly = TRUE)) {
+  stop("Install 'coda' to compute the effective sample sizes.")
+}
 
 suppressMessages({
   # Race-safe loader: pkgload compiles into src/ in place, so concurrent
@@ -27,8 +33,10 @@ suppressMessages({
   source("dev/red-team/heavy-tests/load-mkprime.R")
   LoadMkPrime(".")
   library(TreeTools)
-  library(coda)
 })
+
+# Per run, in seconds; setTimeLimit() below backs it up.
+maxSecondsPerRun <- 900
 
 
 # ----------------------------------------------------------------------------
@@ -86,8 +94,11 @@ run_one <- function(fixture, prior_kind,
     nChains    = 1L,
     nRuns      = 1L,
     thin       = 1L,
-    autoTune   = FALSE
+    autoTune   = FALSE,
+    maxTime    = maxSecondsPerRun
   )
+  setTimeLimit(elapsed = maxSecondsPerRun + 300, transient = TRUE)
+  on.exit(setTimeLimit())
   result <- RunMkPrime(
     data      = fixture$mkd,
     tree      = fixture$tree,
@@ -96,6 +107,10 @@ run_one <- function(fixture, prior_kind,
     partition = fixture$partition,
     unlink    = "shape"
   )
+  if (identical(result$stop_reason, "max_time")) {
+    warning("The ", prior_kind, " run hit maxTime; the ESS ratio compares ",
+            "runs of different length.", call. = FALSE, immediate. = TRUE)
+  }
   result
 }
 

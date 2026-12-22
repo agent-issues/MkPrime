@@ -18,7 +18,8 @@ echo "Installing dependencies..."
 Rscript -e "
   lib <- '$LIB'
   .libPaths(c(lib, .libPaths()))
-  install.packages(c('Rcpp', 'ape', 'TreeTools', 'cli'),
+  install.packages(c('Rcpp', 'ape', 'callr', 'cli', 'Rdpack', 'rlang',
+                     'TreeTools'),
                    lib = lib, repos = 'https://cloud.r-project.org',
                    Ncpus = 4L)
 "

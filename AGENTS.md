@@ -203,8 +203,8 @@ R for setup, adaptation, tempering, convergence monitoring, and I/O.
 | **Suggests** | treess, TreeSearch (dataset + GUI), testthat |
 | **LinkingTo** | Rcpp |
 
-`coda` is **not** a dependency — native rank-normalized R-hat
-(Vehtari et al. 2021) and FFT-based ESS replace all `coda` calls.
+`coda` is only in Suggests: native rank-normalized R-hat
+(Vehtari et al. 2021) and FFT-based ESS replace it in the package.
 
 
 ---

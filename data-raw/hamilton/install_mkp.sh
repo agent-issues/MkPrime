@@ -25,8 +25,8 @@ lib <- "/nobackup/pjjg18/mkp-study/lib"
 # data.table is what summarize_streamed.R reads the logs with; it was absent
 # here and installed only by the separate install_dt.R, so a fresh library
 # satisfied every arm and then failed at summarisation (#103).
-pkgs <- c("Rcpp", "rlang", "cli", "Rdpack", "ape", "TreeTools", "TreeDist",
-          "data.table")
+pkgs <- c("Rcpp", "rlang", "callr", "cli", "Rdpack", "ape", "TreeTools",
+          "TreeDist", "data.table")
 to_install <- pkgs[!sapply(pkgs, requireNamespace, quietly = TRUE)]
 if (length(to_install)) {
   install.packages(to_install,
