@@ -790,9 +790,9 @@ double trans_joint_asc_log(const McmcData& data, int partIdx,
                            const IntegerVector& child,
                            const NumericVector& scaledEdge,
                            const NumericVector& rates,
-                           double betaScale, const KprimeHyper& hyper,
+                           double betaScale,
+                           const std::vector<double>& logPrior,
                            JointAscCache* cache) {
-  const std::vector<double> logPrior = kprime_log_prior_table(data, hyper);
   if (cache) {
     return joint_asc_log(data, partIdx,
                          cache->table(data, partIdx, parent, child,
@@ -805,6 +805,20 @@ double trans_joint_asc_log(const McmcData& data, int partIdx,
     joint_asc_table(data, partIdx, parent, child, scaledEdge, rates,
                     betaScale),
     logPrior);
+}
+
+
+double trans_joint_asc_log(const McmcData& data, int partIdx,
+                           const IntegerVector& parent,
+                           const IntegerVector& child,
+                           const NumericVector& scaledEdge,
+                           const NumericVector& rates,
+                           double betaScale, const KprimeHyper& hyper,
+                           JointAscCache* cache) {
+  // Return:
+  return trans_joint_asc_log(data, partIdx, parent, child, scaledEdge, rates,
+                             betaScale, kprime_log_prior_table(data, hyper),
+                             cache);
 }
 
 

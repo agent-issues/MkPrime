@@ -139,4 +139,15 @@ double trans_joint_asc_log(const McmcData& data, int partIdx,
                            double betaScale, const KprimeHyper& hyper,
                            JointAscCache* cache = nullptr);
 
+// The same with logPrior = kprime_log_prior_table(data, hyper), which a loop
+// over partitions can build once.
+double trans_joint_asc_log(const McmcData& data, int partIdx,
+                           const Rcpp::IntegerVector& parent,
+                           const Rcpp::IntegerVector& child,
+                           const Rcpp::NumericVector& scaledEdge,
+                           const Rcpp::NumericVector& rates,
+                           double betaScale,
+                           const std::vector<double>& logPrior,
+                           JointAscCache* cache);
+
 #endif  // MKPRIME_JOINT_ASC_H

@@ -137,7 +137,7 @@ and renormalised by Z(p), exactly matching the marginal-k normaliser (Model A:
   k′ > K under sampled_k. The R and C++ priors mirror each other bit-for-bit.
 - **Gibbs conjugacy** (`src/mcmc.cpp` case 9 `gibbs_p`): the truncated geometric
   is no longer Beta-conjugate (Z(p) is p-dependent), so case 9 is guarded to
-  return false for the plain geometric; p is sampled via case 30 `mh_logit_p`
+  return false for the plain geometric (since #511, on every arm); p is sampled via case 30 `mh_logit_p`
   instead (the `.BuildMoves` scheduler switched gibbs_p → mh_logit_p, weight 3,
   mirroring empirical_geometric). The legacy conjugate-Beta gibbs_p tests were
   retired in favour of a non-conjugacy guard test.
@@ -314,6 +314,12 @@ a Gibbs move corrupts. Precise escape dynamics a follow-up.
   — **math-prover VERIFIED watertight** (8/8; numerical controls in
   `dev/red-team/numerical/gibbs-p-identity-check.R` discriminate a sign-flip 150× and a dropped
   `c_A` 200×; marginalisation identity exact 4e-15; untruncated reduction == case-9 shapes).
+  **#511 (2026-12-11):** the first version ran only on a warm cache, so it fired only when
+  the last other move had left the cache warm — a p-dependent gate that biased p's sd by
+  up to 17% beside `scale_p`. Case 35 now refills a cold cache and fires on every draw, so
+  each draw after a rejected move costs one extra pruning eval; the 3.2× p-ESS below was
+  measured on the gated kernel, which fired on ~24–31% of draws. The proof now carries the
+  joint-ascertainment term, which the "8/8" verification below predates.
   **Force-cold on accept** (`src/mcmc.cpp` case 35): the cached candidate SUPPORT (`nEff`) is
   p-dependent (M-164 early-termination at fill-p), so a large downward p-jump would make the
   warm fast-path UNDERCOUNT the now-relevant geometric tail — accept refills the cache COLD at
@@ -406,12 +412,6 @@ redistributed weight since `p` now dominates `u_max(p)`.
   load-bearing. Hamilton Model A SBC for `marginal_k + geometric` **DONE
   2026-06-04** (p AD = 0.862 PASS; see Hamilton Model A SBC bullet above).
   `marginal_k` is production-ready for the geometric arm as of 2026-06-04.
-- Stage 2 residual: the R-fallback `.DoMove` `gibbs_p` (`R/RunMkPrime.R`) still
-  does an UNtruncated `Beta(a+nTrans, b+sumU)` draw — wrong for the truncated
-  geometric, but currently UNREACHABLE (the `.BuildMoves` scheduler emits
-  `mh_logit_p` for the geometric, and the C++ engine case 9 is guarded). Mirror
-  the C++ non-conjugacy guard in the R-fallback if `gibbs_p` is ever
-  re-scheduled, so a misrouted call can't silently sample the wrong p.
 - v1.x: full per-(node, k') CL cache (plan Option A) once T-OVL passes
   and a 150-tip benchmark identifies the cache as the bottleneck.
 - v1.x: marginal-k port to `empirical_geometric` /
