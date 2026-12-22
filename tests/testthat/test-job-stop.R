@@ -337,6 +337,8 @@ test_that("serial runs on one shared topology converge (#195)", {
   expect_identical(alone$stop_reason, "single_topology")
   expect_true(any(grepl("nRuns", warns)))
 
+  # Valgrind's slowdown reaches maxTime before minTreeEss draws accrue.
+  skip_under_memcheck()
   allow_warning(both <- Run(nRuns = 2L), "single tree topology|maxWarmup")
   expect_identical(both$stop_reason, "converged")
   expect_identical(vapply(both$per_run, `[[`, "", "stop_reason"),
@@ -345,6 +347,7 @@ test_that("serial runs on one shared topology converge (#195)", {
 
 test_that("parallel runs on one shared topology converge (#195)", {
   skip_on_cran()
+  skip_under_memcheck()
   skip_if_not_installed("callr")
   skip_if_not_installed("TreeDist")
   skip_if_not(.IsMkPrimeInstalled(),

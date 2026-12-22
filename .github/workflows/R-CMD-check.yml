@@ -256,39 +256,24 @@ jobs:
         #
         # Every process that loads the instrumented package writes a trace
         # file as it exits, callr workers included. A worker that RunMkPrime
-        # hard-kills (cancelGrace, or its on.exit clean-up) while it is
-        # already exiting leaves a truncated trace, and covr's merge then
-        # dies with `error reading from connection`, discarding the whole
-        # run. Such traces are dropped instead, and named in the log; the
+        # hard-kills (cancelGrace, or its on.exit clean-up) can leave a trace
+        # covr cannot read, and covr's merge would discard the whole run.
+        # covr >= 4.0.0 signals that as a `covr_error` offering a
+        # `covr_continue` restart. It is taken for trace-read errors only
+        # (a test failure's error carries `$file`, a trace-read one does not),
+        # and named in the log, so a failing test still fails the job. The
         # coverage lost is that of a worker being killed anyway.
         run: |
-          MergeReadableTraces <- function(x) {
-            traces <- lapply(x, function(f) {
-              tryCatch(as.list(suppressWarnings(readRDS(f))),
-                       error = function(e) {
-                         message("Dropping unreadable covr trace ", basename(f),
-                                 " (", file.size(f), " bytes): ",
-                                 conditionMessage(e))
-                         NULL
-                       })
-            })
-            traces <- Filter(Negate(is.null), traces)
-            if (length(traces) == 0L) stop("No covr trace file was readable.")
-            covr:::merge_coverage(traces)
-          }
-          utils::assignInNamespace("merge_coverage.character",
-                                   MergeReadableTraces, "covr")
-          registerS3method("merge_coverage", "character", MergeReadableTraces,
-                           envir = asNamespace("covr"))
-          message("covr trace merge now drops unreadable trace files.")
           cov <- withCallingHandlers(
             covr::package_coverage(quiet = FALSE),
-            error = function(e) {
-              fail <- regmatches(conditionMessage(e),
-                                 regexpr("[^`]+\\.Rout\\.fail", conditionMessage(e)))
-              if (length(fail) && file.exists(fail)) {
-                writeLines(tail(readLines(fail), 400))
+            covr_error = function(e) {
+              if (is.null(e$file)) {
+                message("Dropping unreadable covr trace: ", conditionMessage(e))
+                invokeRestart("covr_continue")
               }
+            },
+            error = function(e) {
+              if (!is.null(e$output)) writeLines(tail(e$output, 400))
             })
           print(cov)
           saveRDS(covr::tally_coverage(cov, by = "line"), "coverage-lines.rds")
