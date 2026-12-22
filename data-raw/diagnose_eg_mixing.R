@@ -9,6 +9,32 @@ suppressPackageStartupMessages({
 
 set.seed(2026)
 
+# Forward-simulate JC(k) characters down `tree`, parents before children.
+# `k` is recycled over characters; the root state is uniform on 0..k-1 and
+# `nodeStates = TRUE` also returns the states at every node (rows by node).
+# Copied verbatim into data-raw scripts, which cannot source the test helpers.
+.SimulateJC <- function(tree, nChar, k = 2L, nodeStates = FALSE) {
+  tree <- TreeTools::Preorder(tree)
+  edge <- tree$edge
+  nTip <- length(tree$tip.label)
+  k <- rep_len(as.integer(k), nChar)
+  states <- matrix(0L, nTip + tree$Nnode, nChar)
+  states[nTip + 1L, ] <- as.integer(floor(runif(nChar) * k))
+  for (e in seq_len(nrow(edge))) {
+    parent <- edge[e, 1]
+    child <- edge[e, 2]
+    pChange <- (1 - 1 / k) * (1 - exp(-k * tree$edge.length[e] / (k - 1)))
+    change <- runif(nChar) < pChange
+    shift <- 1L + as.integer(floor(runif(nChar) * (k - 1L)))
+    states[child, ] <- ifelse(
+      change, (states[parent, ] + shift) %% k, states[parent, ]
+    )
+  }
+  rownames(states) <- c(tree$tip.label, rep("", tree$Nnode))
+  # Return:
+  if (nodeStates) states else states[seq_len(nTip), , drop = FALSE]
+}
+
 nTip <- 12L
 nCharTotal <- 120L
 true_tree <- rtree(nTip, tip.label = paste0("t", seq_len(nTip)))
@@ -17,34 +43,16 @@ true_tree <- TreeTools::Preorder(true_tree)
 
 kTrueAll <- sample(c(2L, 3L, 4L, 5L), nCharTotal, replace = TRUE,
                     prob = c(0.40, 0.30, 0.20, 0.10))
-sim_mat <- matrix(NA_integer_, nTip, nCharTotal,
+simMat <- matrix(NA_integer_, nTip, nCharTotal,
                    dimnames = list(true_tree$tip.label, NULL))
-for (ch in seq_len(nCharTotal)) {
-  kTrue <- kTrueAll[ch]
-  node_states <- integer(2 * nTip - 1)
-  rootIdx <- nTip + 1L
-  node_states[rootIdx] <- sample.int(kTrue, 1L) - 1L
-  edges <- true_tree$edge
-  el    <- true_tree$edge.length
-  for (e in rev(seq_len(nrow(edges)))) {
-    pa <- edges[e, 1]; ch2 <- edges[e, 2]; t <- el[e]
-    pSame <- 1 / kTrue + (1 - 1 / kTrue) * exp(-kTrue * t)
-    if (runif(1) < pSame) {
-      node_states[ch2] <- node_states[pa]
-    } else {
-      node_states[ch2] <- sample(setdiff(seq.int(0, kTrue - 1L),
-                                           node_states[pa]), 1L)
-    }
-  }
-  sim_mat[, ch] <- node_states[seq_len(nTip)]
-}
-variable <- apply(sim_mat, 2, function(x) length(unique(x)) > 1)
-sim_mat <- sim_mat[, variable, drop = FALSE]
-pd <- TreeTools::MatrixToPhyDat(sim_mat)
+simMat[] <- .SimulateJC(true_tree, nCharTotal, k = kTrueAll)
+variable <- apply(simMat, 2, function(x) length(unique(x)) > 1)
+simMat <- simMat[, variable, drop = FALSE]
+pd <- TreeTools::MatrixToPhyDat(simMat)
 mkd <- MkPrimeData(pd)
 start_tree <- TreeTools::NJTree(pd, edgeLengths = TRUE)
 
-cat(sprintf("Variable characters: %d\n", ncol(sim_mat)))
+cat(sprintf("Variable characters: %d\n", ncol(simMat)))
 cat("kObs distribution: "); print(table(mkd$kObs))
 
 cat("\n=== Running empirical_geometric arm (long enough to develop ESS) ===\n")
