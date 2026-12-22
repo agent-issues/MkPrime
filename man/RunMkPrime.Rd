@@ -23,13 +23,11 @@ RunMkPrime(
 \arguments{
 \item{data}{A \code{phyDat} object or \code{MkPrimeData} object.}
 
-\item{tree}{A \code{phylo} object (starting topology), or \code{NULL} (default)
-to start from a greedy parsimony stepwise-addition tree (via
-\code{TreeSearch::AdditionTree}) when the \code{TreeSearch} package is
-installed, falling back to a neighbour-joining tree otherwise.
-The tree must be binary, rooted or unrooted; polytomies are resolved
-at random with \code{\link[TreeTools:MakeTreeBinary]{TreeTools::MakeTreeBinary()}}, with a warning. Edges
-inserted to resolve them get length 1e-8; others keep their lengths.}
+\item{tree}{\code{phylo} object giving the starting tree, or \code{NULL} to start
+from \code{TreeSearch::AdditionTree()} (a neighbour-joining tree if
+\pkg{TreeSearch} is absent); polytomies are resolved at random, with a
+warning, and missing edge lengths are set equal, summing to three times
+\code{expSteps} (see \code{\link[=MkPrimeModel]{MkPrimeModel()}}) but no shorter than 0.1 each.}
 
 \item{neomorphic, knownStates}{Passed to \code{\link[=MkPrimeData]{MkPrimeData()}} if \code{data} is
 a \code{phyDat} object.}
@@ -94,7 +92,8 @@ independently, so \verb{$moveWeights} holds run 1's frozen schedule;
 stopped; with \code{nRuns > 1}, each \verb{$per_run} entry's \code{stop_reason} says why
 that run did, and is \code{"cancelled"} for a parallel run stopped by the
 job's own decision. A run stops with \code{"too_short"}, and a warning, when
-a tuning round cannot end before \code{nIter}. \verb{$acceptance}, and with
+a tuning round cannot end before \code{nIter}, and with \code{"single_topology"}
+when stuck on one topology (see \code{\link[=MkPrimeMCMC]{MkPrimeMCMC()}}). \verb{$acceptance}, and with
 \code{nChains > 1} \verb{$chain_acceptance}, give each move's acceptance rate over
 the Sample phase alone.
 }
@@ -143,3 +142,18 @@ times out, and set \code{logFile} to a path on the local node's filesystem.
 }
 }
 
+\seealso{
+Summarise and diagnose with \code{\link[=ConvergenceDiagnostics]{ConvergenceDiagnostics()}}, \code{\link[=AutoBurnin]{AutoBurnin()}},
+\code{\link[=SetBurnin]{SetBurnin()}} and \code{\link[=TreeESS]{TreeESS()}}; read streamed logs with \code{\link[=ReadMkLog]{ReadMkLog()}} and
+\code{\link[=MkPrimeRecover]{MkPrimeRecover()}}; plot with \code{\link[=MkpTracePlot]{MkpTracePlot()}}; estimate marginal
+likelihood with \code{\link[=mkp_stepping_stone]{mkp_stepping_stone()}}; continue a run with
+\code{\link[=ResumeMkPrime]{ResumeMkPrime()}}.
+
+Other running analyses:
+\code{\link[=EasyMkPrime]{EasyMkPrime()}},
+\code{\link[=MkBayesianServer]{MkBayesianServer()}},
+\code{\link[=MkBayesianUi]{MkBayesianUi()}},
+\code{\link[=MkPrimeVerbosity]{MkPrimeVerbosity()}},
+\code{\link[=ResumeMkPrime]{ResumeMkPrime()}}
+}
+\concept{running analyses}
