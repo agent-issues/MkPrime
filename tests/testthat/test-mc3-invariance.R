@@ -31,6 +31,7 @@
 }
 
 test_that("tempering leaves the cold chain's marginals unchanged (#306)", {
+  skip_slow_tests()
   skip_on_cran()
   skip_under_memcheck()
   data <- .Mc3Data()

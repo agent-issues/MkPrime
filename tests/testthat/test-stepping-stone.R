@@ -230,6 +230,7 @@ test_that("Stepping-stone validates tip labels and pins as RunMkPrime does (#277
 
 
 test_that("Stepping-stone SE matches the spread of independent estimates (#279)", {
+  skip_slow_tests()
   skip_on_cran()
   tree <- read.tree(text = "((t1:0.2,t2:0.3):0.1,(t3:0.15,t4:0.25):0.1);")
   mat <- matrix(c(0L, 1L, 0L, 1L,

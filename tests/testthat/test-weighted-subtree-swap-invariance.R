@@ -66,6 +66,7 @@ test_that("weighted_subtree_swap holds the topology prior at beta = 0", {
 # Monte Carlo; the likelihood is invariant to the storage root, so that mass is
 # the chain's target however the root wanders.
 test_that("weighted_subtree_swap samples its topology posterior at beta = 1", {
+  skip_slow_tests()
   skip_under_memcheck()
   set.seed(2L)
   nTip <- 5L
