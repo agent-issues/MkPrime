@@ -81,6 +81,7 @@ Every change — including documentation — goes on a branch in a worktree unde
 |--------|------|
 | Red-team findings | GitHub issues, `red-team` + `sev:*` + `area:N` |
 | Profiling findings | GitHub issues, `profiling` |
+| Performance levers | GitHub issues, `profiling`, from the *Performance lever* template; see `dev/profiling/LEVERS.md` |
 | Red-team round records | GitHub Discussions, one category per focus area |
 | Scope, tiers, drivers, proofs, harnesses | `dev/red-team/`, `dev/profiling/` |
 

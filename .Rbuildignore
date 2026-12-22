@@ -35,3 +35,5 @@
 ^inst/hamilton$
 ^inst/simulations$
 ^src/mkp-build\.dcf$
+^\.entropy$
+^[^/]+\.project$
