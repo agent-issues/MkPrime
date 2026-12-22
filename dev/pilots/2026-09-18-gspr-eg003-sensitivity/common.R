@@ -7,14 +7,34 @@ suppressPackageStartupMessages({
 # No namespace shim needed: nothing here calls MkPrime::: directly.
 source(file.path(Sys.getenv("GSPR_DIR", "."), "align.R"))
 
-# Which build produced a result: package name, commit (RemoteSha, stamped by
-# data-raw/hamilton/install_mkp.sh; NA for an unstamped build) and library path.
+# Which build produced a result: package name, commit and library path. The
+# commit is RemoteSha (data-raw/hamilton/install_mkp.sh) or else git_sha in the
+# library's .build-stamp (build-agent.sh); NA if neither records one.
+# build-agent.sh records a commit only when given an absolute package path.
 BuildInfo <- function(pkg = "MkPrime.G3") {
   d <- utils::packageDescription(pkg)
+  libPath <- dirname(find.package(pkg))
+  sha <- d$RemoteSha
+  stamp <- file.path(libPath, ".build-stamp")
+  if (is.null(sha) && file.exists(stamp)) {
+    lines <- readLines(stamp)
+    sha <- sub("^git_sha=", "",
+               grep("^git_sha=[0-9a-f]+$", lines, value = TRUE))
+    if (length(sha) && "git_dirty=yes" %in% lines) sha <- paste0(sha, "-dirty")
+  }
   list(package = pkg,
-       remoteSha = if (is.null(d$RemoteSha)) NA_character_ else d$RemoteSha,
+       remoteSha = if (length(sha)) sha else NA_character_,
        version = d$Version,
-       libPath = dirname(find.package(pkg)))
+       libPath = libPath)
+}
+
+# AdditionTree adds taxa in random order, so it is seeded per dataset: both arms
+# and every seed start from one tree.
+StartTree <- function(pd, treeIdx) {
+  set.seed(treeIdx)
+  st <- TreeSearch::AdditionTree(pd)
+  st$edge.length <- rep(1 / nrow(st$edge), nrow(st$edge))
+  st
 }
 
 GT_ROOT <- "C:/Users/pjjg18/GitHub/mkprime/tree-inference"

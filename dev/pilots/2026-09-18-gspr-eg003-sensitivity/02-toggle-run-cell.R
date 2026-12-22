@@ -11,7 +11,11 @@ tree_idx <- as.integer(a[1]); arm <- a[2]; seed <- as.integer(a[3])
 nIter <- as.integer(a[4]); outdir <- a[5]
 dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
 outfile <- file.path(outdir, sprintf("t%02d_%s_s%03d.rds", tree_idx, arm, seed))
-if (file.exists(outfile)) { cat("skip (exists)", outfile, "\n"); quit(save = "no") }
+if (file.exists(outfile)) {
+  CheckCellBuild(readRDS(outfile)$build, BuildInfo(), outfile)
+  cat("skip (exists)", outfile, "\n")
+  quit(save = "no")
+}
 
 r   <- LoadRep(tree_idx, 1L)
 mkd <- MkPrimeData(r$pd)
@@ -20,9 +24,7 @@ mkd <- MkPrimeData(r$pd)
 gtL <- r$gtAligned
 stopifnot(all(gtL$kObs == as.integer(mkd$kObs)))
 
-# Start tree: identical across arms and seeds (AdditionTree is deterministic).
-st <- TreeSearch::AdditionTree(r$pd)
-st$edge.length <- rep(1 / nrow(st$edge), nrow(st$edge))
+st <- StartTree(r$pd, tree_idx)
 
 set.seed(seed)
 t0 <- Sys.time()
@@ -62,6 +64,7 @@ saveRDS(list(
   log_lik = mean(s[, "log_likelihood"]),
   acceptance = res$acceptance,
   scalar_cols = colnames(s),
+  start_tree = ape::write.tree(st),
   build = BuildInfo()
 ), outfile)
 

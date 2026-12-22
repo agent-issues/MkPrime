@@ -26,3 +26,48 @@ CheckCompleteGrid <- function(d, treeIdx, arms = c("on", "off")) {
   }
   nSeeds
 }
+
+BuildId <- function(build) {
+  sha <- build$remoteSha
+  if (is.null(sha) || is.na(sha)) "unrecorded" else sha
+}
+
+.WarnDirty <- function(id) {
+  if (any(endsWith(id, "-dirty"))) {
+    warning("A dirty build's commit does not identify its code.",
+            call. = FALSE)
+  }
+}
+
+# An existing cell is reused only if the running build made it.
+CheckCellBuild <- function(cellBuild, build, file) {
+  if (BuildId(cellBuild) != BuildId(build)) {
+    stop(file, " was made by build ", BuildId(cellBuild), ", not ",
+         BuildId(build), "; move it aside to rerun.", call. = FALSE)
+  }
+  .WarnDirty(BuildId(build))
+  if (BuildId(build) == "unrecorded") {
+    warning(file, " is reused, but no build commit is recorded to match it.",
+            call. = FALSE)
+  }
+}
+
+# Cells from different builds cannot be pooled; maxTime-truncated cells and an
+# unrecorded build are reported.
+CheckCells <- function(files, builds, stopReasons) {
+  ids <- vapply(builds, BuildId, character(1))
+  if (length(unique(ids)) > 1L) {
+    n <- table(ids)
+    stop("Cells come from different builds: ",
+         paste(sprintf("%s (%d)", names(n), n), collapse = ", "), call. = FALSE)
+  }
+  .WarnDirty(ids)
+  if (any(ids == "unrecorded")) {
+    warning("No cell records its build commit.", call. = FALSE)
+  }
+  cut <- stopReasons %in% "max_time"
+  if (any(cut)) {
+    warning(sum(cut), " cell(s) stopped on maxTime: ",
+            paste(basename(files[cut]), collapse = ", "), call. = FALSE)
+  }
+}

@@ -21,10 +21,14 @@ i=0
 for j in "${jobs_list[@]}"; do
   set -- $j
   # outermost guard: above the 3600 s setTimeLimit in 02 (maxTime 1500 s x 2.1 overshoot)
-  timeout 3900 Rscript "$SP/02-toggle-run-cell.R" "$1" "$2" "$3" "$NITER" "$OUT" \
-    >> "$LOG" 2>&1 &
+  { timeout 3900 Rscript "$SP/02-toggle-run-cell.R" "$1" "$2" "$3" "$NITER" "$OUT" \
+      || echo "FAILED $j (exit $?)"; } >> "$LOG" 2>&1 &
   i=$((i+1))
   if [ $((i % PAR)) -eq 0 ]; then wait; echo "--- batch $((i/PAR)) done ---" >> "$LOG"; fi
 done
 wait
+if grep -q '^FAILED ' "$LOG"; then
+  echo "DONE WITH FAILURES" >> "$LOG"
+  exit 1
+fi
 echo "ALL DONE" >> "$LOG"
