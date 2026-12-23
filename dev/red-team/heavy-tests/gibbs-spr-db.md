@@ -240,10 +240,9 @@ startup. Exactness comes from tiny trees, not long chains.
   every rung below. Across other seeds c = 0.90 was detected 8/8 at 20 000
   replicates and 15/20 at 5 000; c = 0.95 6/8 at 20 000.
 * **5 000 replicates:** `--reps 5000 --sweeps 150`. With the fixed ladder seeds
-  it misses c = 0.90, so a correct kernel reads INCONCLUSIVE. It writes the same
-  directory as the full default: do not commit its verdict over that one.
+  it misses c = 0.90, so a correct kernel reads INCONCLUSIVE.
 * Overrides: `--reps N --sweeps B --n NTIP --ref-mult M`.
-* Only the 5 000-replicate and full-default scales write
+* Only the full default writes
   `gibbs-spr-db-results/`; any other run writes to
   `gibbs-spr-db-local/n…-r…-s…-m…/` (untracked).
 * **Hamilton is not recommended and deliberately not scripted.** Nothing here

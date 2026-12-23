@@ -71,11 +71,12 @@ ok("WARN exits non-zero", env$.VerdictStatus("WARN") != 0L)
 ok("INCONCLUSIVE exits non-zero", env$.VerdictStatus("INCONCLUSIVE") != 0L)
 
 tracked <- "root/dev/red-team/heavy-tests/gibbs-spr-db-results"
-Dir <- function(quick = FALSE, nTip = 6L, nReps = 5000L, nSweeps = 150L,
+Dir <- function(quick = FALSE, nTip = 6L, nReps = 20000L, nSweeps = 150L,
                 refMult = 10L)
   env$.OutDir("root", quick, nTip, nReps, nSweeps, refMult)
-ok("the two documented scales write the tracked verdict",
-   Dir() == tracked && Dir(nReps = 20000L) == tracked)
+ok("the full default writes the tracked verdict", Dir() == tracked)
+ok("--reps 5000 does not write the tracked verdict",
+   Dir(nReps = 5000L) != tracked)
 ok("--quick does not write the tracked verdict",
    Dir(quick = TRUE, nReps = 600L, nSweeps = 40L, refMult = 8L) != tracked)
 ok("nor does another --reps, --sweeps, --n or --ref-mult",

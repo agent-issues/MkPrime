@@ -67,8 +67,8 @@
 #
 # Output
 #   {verdict.txt,summary.rds} in dev/red-team/heavy-tests/gibbs-spr-db-results/
-#   at the two documented scales (--reps 5000, or the default 20000, with
-#   150 sweeps and n = 6), else under gibbs-spr-db-local/.
+#   from the full default only (20000 replicates, 150 sweeps, n = 6), else
+#   under gibbs-spr-db-local/.
 #   Exit status 0 only on PASS (so it can be used directly as a CI-style gate).
 #
 # STYLE NOTE
@@ -163,10 +163,10 @@ if (identical(LoadMkPrime(repo), "installed")) {
   stop("pkgload is needed: the verdict must describe this checkout.")
 }
 
-# Only the documented scales may overwrite the tracked verdict.
+# Only the full default may overwrite the tracked verdict.
 .OutDir <- function(repo, quick, nTip, nReps, nSweeps, refMult) {
   documented <- !quick && nTip == 6L && nSweeps == 150L && refMult == 10L &&
-    nReps %in% c(5000L, 20000L)
+    nReps == 20000L
   file.path(repo, "dev/red-team/heavy-tests", if (documented) {
     "gibbs-spr-db-results"
   } else {
