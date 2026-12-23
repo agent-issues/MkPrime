@@ -90,7 +90,7 @@ test_that("claimed characters are scored by the extension alone", {
   # Moves on the scalars the extension reads: tree_length, rate_loss,
   # rate_log_sd, rate_neo; then branch lengths and topology.
   for (i in 1:15) {
-    for (type in c(0L, 1L, 2L, 3L, 4L, 5L)) {
+    for (type in c(0L, 1L, 2L, 3L, 4L, 5L, 6L, 17L, 20L, 23L, 24L)) {
       Move(type)
       Check(paste("move", type))
     }
