@@ -6438,8 +6438,11 @@ static bool do_move_impl(McmcData* data, McmcState* state,
   double newExtLogLik = state->extLogLik;
   if (data->extLik) {
     if (likChanges || extRollIdx >= 0 || extBlockOff >= 0) {
-      newExtLogLik = extension_log_lik_at(*data, *state, evalParent, evalChild,
-                                          evalRelBr);
+      // Re-select: partial-CL SPR sets topologyChanged after eval* are bound.
+      newExtLogLik = extension_log_lik_at(*data, *state,
+        topologyChanged ? proposedParent : state->parent,
+        topologyChanged ? proposedChild : state->child,
+        topologyChanged ? proposedRelBr : state->relBrLengths);
     }
     dLogLik += newExtLogLik - state->extLogLik;
     curTotalLL += state->extLogLik;
