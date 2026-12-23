@@ -10,12 +10,18 @@
 results_dir <- commandArgs(trailingOnly = TRUE)[1]
 if (is.na(results_dir)) results_dir <- "inst/hamilton/results"
 
-rds_files <- list.files(results_dir, pattern = "^m131_.*\\.rds$",
+rdsFiles <- list.files(results_dir, pattern = "^m131_.+_seed[0-9]+\\.rds$",
                          full.names = TRUE)
-if (length(rds_files) == 0L) stop("No RDS files found in: ", results_dir)
+if (length(rdsFiles) == 0L) stop("No RDS files found in: ", results_dir)
 
-cat(sprintf("Loading %d result files...\n", length(rds_files)))
-results <- lapply(rds_files, readRDS)
+cat(sprintf("Loading %d result files...\n", length(rdsFiles)))
+results <- lapply(rdsFiles, readRDS)
+cut <- vapply(results, function(r) identical(r$stop_reason, "max_time"),
+              logical(1))
+if (any(cut)) {
+  message("Trace cut short by MAXTIME: ",
+          paste(basename(rdsFiles[cut]), collapse = ", "))
+}
 
 # --- Replay the stabilisation detector ---
 
@@ -80,7 +86,7 @@ for (res in results) {
     for (ns in nStableOptions) {
       iter_detected <- replay_detector(trace, ws, nStableRequired = ns)
 
-      # Classify: too-early, on-time, too-late, or never
+      # Classify: too-early, on-time, or never
       if (is.na(iter_detected)) {
         classification <- "never"
         post_mean <- NA_real_

@@ -3,9 +3,13 @@ SP <- Sys.getenv("GSPR_DIR", ".")
 source(file.path(SP, "align.R"))
 fs <- list.files(file.path(SP, "grid"), "\\.rds$", full.names = TRUE)
 cat("cells:", length(fs), "\n")
+cells <- lapply(fs, readRDS)
+cat("build:", unique(vapply(cells, function(x) BuildId(x$build), "")), "\n")
+CheckCells(fs, lapply(cells, `[[`, "build"),
+           vapply(cells, function(x) paste(x$stop_reason, collapse = ""),
+                  character(1)))
 
-d <- do.call(rbind, lapply(fs, function(f) {
-  x <- readRDS(f)
+d <- do.call(rbind, lapply(cells, function(x) {
   u <- x$u_post
   data.frame(tree = x$tree_idx, arm = x$arm, seed = x$seed,
              nsamp = x$n_samples, elapsed = x$elapsed,

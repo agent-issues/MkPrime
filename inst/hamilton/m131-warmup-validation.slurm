@@ -30,9 +30,12 @@ module load gcc/14.2
 BASEDIR=/nobackup/$USER/m131
 export R_LIBS_USER=$BASEDIR/lib
 
-cd $BASEDIR
+cd "$BASEDIR" || exit 1
 mkdir -p logs results
 
-Rscript m131-warmup-validation.R
+# Outer guard, beyond the script's MAXTIME and inside the 4 h wall limit.
+status=0
+timeout --kill-after=60 13500 Rscript m131-warmup-validation.R || status=$?
 
-echo "Done: exit $?"
+echo "Done: exit $status"
+exit "$status"

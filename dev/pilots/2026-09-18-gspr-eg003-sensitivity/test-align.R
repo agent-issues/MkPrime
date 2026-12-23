@@ -50,13 +50,72 @@ kPost <- gtFull$kObs[match(keep, idx)] + gtFull$u_true[match(keep, idx)]
 saveRDS(list(tag = "t01_r01", kp_means = kPost, char_idx = keep),
         file.path(sumDir, "mkp_geo_t01_r01.rds"))
 saveRDS(list(), file.path(tmp, "eg.rds"))
+Sys.setenv(AUDIT_SUMMARY_DIR = sumDir, AUDIT_GT_ROOT = gtRoot,
+           AUDIT_EG_POST = file.path(tmp, "eg.rds"))
 out <- suppressWarnings(system2("Rscript",
   "dev/pilots/2026-09-18-gspr-eg003-sensitivity/01-character-order-audit.R",
-  stdout = TRUE, stderr = TRUE,
-  env = c(paste0("AUDIT_SUMMARY_DIR=", sumDir), paste0("AUDIT_GT_ROOT=", gtRoot),
-          paste0("AUDIT_EG_POST=", file.path(tmp, "eg.rds")))))
+  stdout = TRUE, stderr = TRUE))
 Check("01 runs on a fixture", is.null(attr(out, "status")))
 Check("01 keeps the invariant-bearing task", any(grepl("prior: geo \\( 1 tasks", out)))
 Check("01 counts characters actually present, not 50 * n", any(grepl("of 3 char-tasks", out)))
 Check("01 corrected pairing is exact (rho = 1)", any(grepl("rho .*corrected \\+1\\.0000", out)))
 Check("01 corrected k' < kObs violations are zero", any(grepl("corrected 0 ", out)))
+
+# Definitions from common.R, which cannot be sourced without the pilot's build.
+common <- new.env()
+for (e in parse("dev/pilots/2026-09-18-gspr-eg003-sensitivity/common.R")) {
+  if (is.call(e) && identical(e[[1L]], quote(`<-`)) &&
+      as.character(e[[2L]]) %in% c("BuildInfo", "StartTree")) {
+    eval(e, common)
+  }
+}
+
+toyPd <- TreeTools::MatrixToPhyDat(matrix(
+  c("0", "1")[1L + (seq_len(200) * 7L) %% 11L %% 2L], 20,
+  dimnames = list(paste0("t", 1:20), NULL)))
+armOn <- common$StartTree(toyPd, 3L)
+invisible(runif(5))
+armOff <- common$StartTree(toyPd, 3L)
+Check("both arms of a dataset get one start tree", identical(armOn, armOff))
+
+toy <- file.path(tmp, "MkpToy")
+dir.create(toy)
+writeLines(c("Package: MkpToy", "Version: 0.0.1", "Title: Toy",
+             "Description: Toy.", "License: GPL-2", "Author: t",
+             "Maintainer: t <t@t.com>"), file.path(toy, "DESCRIPTION"))
+invisible(file.create(file.path(toy, "NAMESPACE")))
+lib <- file.path(tmp, "lib")
+dir.create(lib)
+install.packages(toy, lib = lib, repos = NULL, type = "source", quiet = TRUE)
+.libPaths(c(lib, .libPaths()))
+Sha <- function() common$BuildInfo("MkpToy")$remoteSha
+Stamp <- function(...) writeLines(c(...), file.path(lib, ".build-stamp"))
+Check("no stamp gives NA", is.na(Sha()))
+Stamp("git_sha=0123abc", "git_dirty=no")
+Check("commit is read from .build-stamp", identical(Sha(), "0123abc"))
+Stamp("git_sha=0123abc", "git_dirty=yes")
+Check("a dirty build is marked", identical(Sha(), "0123abc-dirty"))
+Stamp("git_sha=none", "git_dirty=unknown")
+Check("git_sha=none gives NA", is.na(Sha()))
+
+a1 <- list(remoteSha = "a")
+b1 <- list(remoteSha = "b")
+Fails <- function(x) inherits(try(x, silent = TRUE), "try-error")
+Warns <- function(x) {
+  tryCatch({x; ""}, warning = conditionMessage)
+}
+Check("same-build cell is reused", !Fails(CheckCellBuild(a1, a1, "f")))
+Check("other-build cell is refused", Fails(CheckCellBuild(a1, b1, "f")))
+Check("reuse with no recorded build is flagged",
+      grepl("no build commit", Warns(CheckCellBuild(list(), list(), "f"))))
+d1 <- list(remoteSha = "a-dirty")
+Check("a dirty build is flagged",
+      grepl("dirty build", Warns(CheckCells("x", list(d1), "max_iter"))))
+Check("mixed builds are not pooled",
+      Fails(CheckCells(c("x", "y"), list(a1, b1), c("max_iter", "max_iter"))))
+Check("a truncated cell is named",
+      grepl("stopped on maxTime: y",
+            Warns(CheckCells(c("x", "y"), list(a1, a1),
+                             c("max_iter", "max_time")))))
+Check("complete single-build cells pass quietly",
+      Warns(CheckCells("x", list(a1), "max_iter")) == "")

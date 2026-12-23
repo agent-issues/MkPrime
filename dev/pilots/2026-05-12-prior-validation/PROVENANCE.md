@@ -44,6 +44,14 @@ order the characters are in.
 sampler's order and asserts the zero-violation property, so the pairing cannot
 silently regress.
 
+**Not regenerable from this repository.** That script, and
+`../2026-09-18-gspr-eg003-sensitivity/01-character-order-audit.R`, need inputs
+that are not committed:
+
+- `summary/` (gitignored; on the maintainer's machine);
+- `mkprime/report-data/mkp-eg-260/post_means.rds` (sibling `mkprime` directory);
+- the ground-truth trees and characters in `mkprime/tree-inference/`.
+
 ## Produced by a sampler that was not π-invariant (issue #19)
 
 Driver: `data-raw/hamilton/run_one.R`. It calls `MkPrimeMCMC()` (line 164) with **no
@@ -80,6 +88,10 @@ re-run has been done.
 `u` marginal at **Δ mean `u_post` ≤ 0.011** and **Δρ ≤ 0.022** at 95% confidence, at or
 below the Monte Carlo noise floor. So the `u` marginal is insensitive to #19, as
 conjectured.
+
+The sensitivity grid drew its start trees unseeded and did not record them, so
+its arms are not paired on start tree (extra noise, not bias), and its cells
+carry no build commit.
 
 **Not cleared:** the **topology** posteriors — `cid_mk`, `cid_mkp`, `cid_mkp_eg` and
 `thinned_trees` — which were not compared between arms, and which is where #19 does its

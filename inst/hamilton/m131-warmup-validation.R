@@ -8,6 +8,9 @@
 # (minWarmup = maxWarmup = nIter, autoTune off), so the stabilisation detector
 # cannot end warmup early. The logP snapshot trace is kept for post-hoc offline
 # replay of the detector.
+#
+# MAXTIME (seconds) stops the run early enough to save the trace inside the
+# SLURM wall limit; setTimeLimit() and the slurm script's `timeout` back it up.
 
 .start <- Sys.time()
 
@@ -33,6 +36,7 @@ dat <- ReadAsPhyDat(nex_file)
 mkd <- MkPrimeData(dat)
 
 nIter <- as.integer(Sys.getenv("NITER", "200000"))
+maxTime <- as.numeric(Sys.getenv("MAXTIME", "10800"))
 
 # A temp log file avoids accumulating large streaming files; only the
 # warmup_trace on the returned posterior is needed.
@@ -44,12 +48,15 @@ mcmc_val <- MkPrimeMCMC(
   autoTune    = FALSE,
   nRuns       = 1L,
   nChains     = 1L,
+  maxTime     = maxTime,
   logFile     = tempfile()
 )
 
 set.seed(seed)
 
+setTimeLimit(elapsed = maxTime + 1800, transient = FALSE)
 posterior <- RunMkPrime(mkd, mcmc = mcmc_val)
+setTimeLimit()
 
 nTip  <- length(mkd$taxon_names)
 nEdge <- 2L * nTip - 3L
@@ -62,6 +69,7 @@ result <- list(
   nChar         = mkd$nChar,
   remoteSha     = utils::packageDescription("MkPrime")$RemoteSha,
   warmup_trace  = posterior$warmup_trace[[1]],
+  stop_reason   = posterior$stop_reason,
   wall_time_sec = as.numeric(difftime(Sys.time(), .start, units = "secs"))
 )
 

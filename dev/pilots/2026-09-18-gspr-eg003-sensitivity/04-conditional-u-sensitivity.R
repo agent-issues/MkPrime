@@ -54,7 +54,7 @@ for (ti in 1:4) {
   # posterior point tree: use the MCMC tree file is not stored, so rebuild a
   # plausible posterior tree by a short chain -- instead use the start tree with
   # the chain's posterior mean tree length and Dirichlet-drawn fractions.
-  st <- TreeSearch::AdditionTree(r$pd)
+  st <- StartTree(r$pd, ti)
   nE <- nrow(st$edge)
   set.seed(1000 + ti)
   fr <- rgamma(nE, 1); fr <- fr / sum(fr)

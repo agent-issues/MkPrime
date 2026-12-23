@@ -3,36 +3,26 @@
 # Exact pi-invariance MAGNITUDE measurement and REGRESSION GATE for the
 # `gibbs_spr` move (moveType 10).
 #
-# STATUS OF THE CLAIM
-#   That gibbs_spr is not pi-invariant is CONFIRMED analytically and
-#   independently of this harness (esjd-allocation.md Q4 + a separate
-#   verifier). Under the flat Dirichlet(1,...,1) branch prior
-#   (src/mcmc.cpp:323-324) the set E of trees carrying two exactly-equal
-#   incident edges is pi-null; every accepted gibbs_spr lands in E; hence
-#   (pi K)(E) > 0 = pi(E).
-#
-#   This script therefore exists for two jobs, NOT to re-demonstrate the bug:
-#     (a) MAGNITUDE  -- how far is the sampled distribution from the exact
-#                       target, in units someone can act on?
-#     (b) GATE       -- fail clearly on current behaviour, pass on a corrected
-#                       kernel. The `spr_fixed_surrogate` arm demonstrates the
-#                       gate does pass on a correct kernel, so a green gate
-#                       after the fix is meaningful rather than vacuous.
+# WHAT IS GATED
+#   gibbs_spr must be a full Metropolis-Hastings kernel: committing a
+#   deterministic tau = 1/2 split with no accept step is not pi-invariant
+#   (GSPR-001). This script
+#     (a) gates the corrected kernel against the exact target, and
+#     (b) measures the MAGNITUDE of any deviation.
+#   The `spr_fixed_surrogate` arm demonstrates that the gate passes on a correct
+#   kernel, so a red gate is meaningful.
 #
 # WHICH CODE PATH IS DRIVEN
-#   The 0.5 * lReg halving is in ALL THREE commit paths:
-#     src/mcmc.cpp:1463-1466  main partial-CL  <-- THIS FIXTURE
-#     src/mcmc.cpp:1777-1780  Q-heterogeneity
-#     src/mcmc.cpp:1921-1924  full-evaluation fallback (the lines Q4 cites)
-#   The fixture below uses no Q-heterogeneity and coding = "variable", which
-#   routes gibbs_spr_impl (src/mcmc.cpp:1192-1205) to the MAIN PARTIAL-CL
-#   path -- the one a default run actually executes. A harness that only
-#   exercised the fallback would prove less than it looks like it does.
+#   gibbs_spr has three evaluation paths in src/mcmc.cpp, sharing
+#   gibbs_spr_plan() and gibbs_spr_finish(): gibbs_spr_impl() (partial CL,
+#   THIS FIXTURE), gibbs_spr_impl_het() and gibbs_spr_impl_full().
+#   The fixture uses no Q-heterogeneity and coding = "variable", which takes the
+#   partial-CL path, the one a default run executes.
 #
 # EXACT TARGET  (see gibbs-spr-db.md)
 #   At beta = 0 every Gibbs weight is exp(0) = 1 and every MH log-ratio loses
 #   its likelihood term, so the target is the prior. The branch-fraction prior
-#   is Dirichlet(1,...,1) -- FLAT (src/mcmc.cpp:323-324) -- and there is no
+#   is Dirichlet(1,...,1) -- FLAT (cpp_log_prior) -- and there is no
 #   topology prior. No kernel tested here moves treeLength, so conditioning on
 #   treeLength = 1:
 #       pi = Uniform{labelled unrooted binary topologies}
@@ -45,12 +35,12 @@
 #   p-values, and every arm directly comparable.
 #
 # CONTROLS
-#   spr  (code 6)  -> spr_proposal_impl (src/proposals.cpp:110-166):
-#                     tau = unif_rand() (:121) and
-#                     logHastings = log(lRegraft) - log(lMerge) (:161).
+#   spr  (code 6)  -> spr_proposal_impl() (src/proposals.cpp):
+#                     tau = unif_rand() and
+#                     logHastings = log(lRegraft) - log(lMerge).
 #                     The symmetric fraction density cancels, leaving the
 #                     Jacobian as the only required term: exactly correct.
-#   tbr  (code 17) -> tbr_proposal_impl (src/tree_moves.cpp:492-494): second
+#   tbr  (code 17) -> tbr_proposal_impl() (src/tree_moves.cpp): second
 #                     correct reference (corroborating, not gating -- see .md).
 #   branch_lengths (code 4): positive control for the branch-fraction stats.
 #   spr_fixed_surrogate: R-level MH on spr_proposal accepting at
@@ -61,10 +51,7 @@
 #                     c < 1 -- a SMOOTH, non-atomic bias of tunable size, so
 #                     the ladder measures this harness's detection floor.
 #
-# SECOND ACCUSED (report-only, never enters the gibbs_spr verdict)
-#   weighted_spr (code 13) is independently CONFIRMED defective as GSPR-003:
-#   it omits the required Jacobian log(lRegraft) - log(lMerge). Included as an
-#   independent corroboration arm.
+# weighted_spr (code 13) is report-only and never enters the gibbs_spr verdict.
 #
 # NOTE ON THE MANDATORY TRIPLE-GUARD
 #   RunMkPrime() is NEVER called. The driver is do_move_cpp, one move at a
@@ -73,13 +60,16 @@
 #   can run away. Cost is the fixed reps x sweeps product printed at startup.
 #
 # Usage
-#   Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --quick     # <= 60 s
+#   Rscript dev/red-team/heavy-tests/gibbs-spr-db.R --quick     # minutes; too
+#                                             # weak to certify a PASS
 #   Rscript dev/red-team/heavy-tests/gibbs-spr-db.R             # full, local
 #   ... [--reps N] [--sweeps B] [--n NTIP] [--ref-mult M]
 #
 # Output
-#   dev/red-team/heavy-tests/gibbs-spr-db-results/{verdict.txt,summary.rds}
-#   Exit status 1 on FAIL (so it can be used directly as a CI-style gate).
+#   {verdict.txt,summary.rds} in dev/red-team/heavy-tests/gibbs-spr-db-results/
+#   from the full default only (20000 replicates, 150 sweeps, n = 6), else
+#   under gibbs-spr-db-local/.
+#   Exit status 0 only on PASS (so it can be used directly as a CI-style gate).
 #
 # STYLE NOTE
 #   R object names are camelCase per the house style. Statistic identifiers
@@ -98,6 +88,18 @@ suppressPackageStartupMessages({
 
 args  <- commandArgs(trailingOnly = TRUE)
 quick <- "--quick" %in% args
+
+# A mistyped flag must not fall through to a long run at the default scale.
+.CheckArgs <- function(args) {
+  isFlag <- args %in% c("--n", "--reps", "--sweeps", "--ref-mult")
+  isValue <- c(FALSE, isFlag)[seq_along(args)]
+  bad <- args[!(args == "--quick" | isFlag | isValue) |
+                (isFlag & seq_along(args) == length(args))]
+  if (length(bad)) {
+    stop("Unknown or incomplete argument: ", paste(bad, collapse = " "))
+  }
+}
+.CheckArgs(args)
 
 .ArgInt <- function(flag, default) {
   ix <- which(args == flag)
@@ -138,11 +140,41 @@ repo <- tryCatch(system2("git", c("rev-parse", "--show-toplevel"),
 if (!length(repo) || is.na(repo[1]) || !dir.exists(repo[1])) repo <- getwd()
 repo <- repo[1]
 
+.CommitStamp <- function(repo) {
+  Git <- function(..., stdout = TRUE) suppressWarnings(
+    system2("git", c("-c", "core.fsmonitor=false", "-C", shQuote(repo), ...),
+            stdout = stdout, stderr = FALSE))
+  sha <- Git("rev-parse", "HEAD")
+  if (!length(sha) || !is.null(attr(sha, "status"))) return("unknown")
+  # Not `status`, which lists a file whose line endings alone were rewritten.
+  changed <- Git("diff", "--quiet", "HEAD", stdout = FALSE) != 0L
+  added <- Git("ls-files", "--others", "--exclude-standard", "--",
+               "R", "src", "inst/include")
+  # Sources only: a build leaves objects and records beside them.
+  added <- grep("\\.(R|c|cpp|h|hpp)$", added, value = TRUE)
+  paste0(sha[1], if (changed || length(added)) "-dirty")
+}
+# Before loading, which may regenerate tracked files.
+commit <- .CommitStamp(repo)
+
 # Race-safe loader: pkgload compiles into src/ in place (#15).
 source(file.path(repo, "dev/red-team/heavy-tests/load-mkprime.R"))
-LoadMkPrime(repo)
+if (identical(LoadMkPrime(repo), "installed")) {
+  stop("pkgload is needed: the verdict must describe this checkout.")
+}
 
-outDir <- file.path(repo, "dev/red-team/heavy-tests/gibbs-spr-db-results")
+# Only the full default may overwrite the tracked verdict.
+.OutDir <- function(repo, quick, nTip, nReps, nSweeps, refMult) {
+  documented <- !quick && nTip == 6L && nSweeps == 150L && refMult == 10L &&
+    nReps == 20000L
+  file.path(repo, "dev/red-team/heavy-tests", if (documented) {
+    "gibbs-spr-db-results"
+  } else {
+    sprintf("gibbs-spr-db-local/n%d-r%d-s%d-m%d", nTip, nReps, nSweeps,
+            refMult)
+  })
+}
+outDir <- .OutDir(repo, quick, nTip, nReps, nSweeps, refMult)
 dir.create(outDir, showWarnings = FALSE, recursive = TRUE)
 
 # ---------------------------------------------------------------------------
@@ -381,6 +413,11 @@ cat(sprintf(paste0("               generator self-check: buckets=%d/%d  ",
 # 6. Arms
 # ---------------------------------------------------------------------------
 
+# PASS needs the ladder to detect a bias at least this close to exact (c = 1),
+# and gibbs_spr to move: a kernel that never does leaves exact draws exact.
+requiredFloorC <- 0.9
+requiredAccept <- 0.25
+
 arms <- list(
   # --- the accused ---------------------------------------------------------
   list(name = "gibbs_spr",          kind = "cpp",  codes = c(10L),
@@ -398,7 +435,7 @@ arms <- list(
        seed = 2007L, gated = FALSE, role = "control2"),
   list(name = "spr_fixed_surrogate", kind = "rspr", hFrac = 1.00,
        seed = 3001L, gated = TRUE,  role = "fixed"),
-  # --- second accused (report only) ---------------------------------------
+  # --- report only --------------------------------------------------------
   list(name = "weighted_spr",       kind = "cpp",  codes = c(13L),
        seed = 2006L, gated = FALSE, role = "gspr003"),
   # --- power ladder (report only) -----------------------------------------
@@ -539,17 +576,22 @@ ladder <- data.frame(
   relB   = vapply(results[ladNames], `[[`, numeric(1), "maxAbsRelBias"),
   stringsAsFactors = FALSE)
 ladder <- ladder[order(-ladder$cFrac), ]
-detRows <- ladder[ladder$detect, , drop = FALSE]
-powerFloorC <- if (nrow(detRows)) max(detRows$cFrac) else NA_real_
-powerFloorB <- if (nrow(detRows))
-  detRows$relB[which.max(detRows$cFrac)] else NA_real_
+# A rung counts only if every rung further from exact is detected too.
+.PowerFloor <- function(cFrac, detect) {
+  ok <- cFrac[detect & cFrac < min(cFrac[!detect], Inf)]
+  if (length(ok)) max(ok) else NA_real_
+}
+powerFloorC <- .PowerFloor(ladder$cFrac, ladder$detect)
+powerFloorB <- ladder$relB[match(powerFloorC, ladder$cFrac)]
 
-.Verdict <- function(genOk, ctrlOk, fixedOk, q1Fail, q2Fail, powerFloorC) {
+.Verdict <- function(genOk, ctrlOk, fixedOk, q1Fail, q2Fail, powerFloorC,
+                     accept) {
   if (!genOk || !ctrlOk || !fixedOk) {
     "WARN"
   } else if (q1Fail || q2Fail) {
     "FAIL"
-  } else if (is.na(powerFloorC)) {
+  } else if (accept < requiredAccept || is.na(powerFloorC) ||
+               powerFloorC < requiredFloorC) {
     "INCONCLUSIVE"
   } else {
     "PASS"
@@ -562,7 +604,9 @@ powerFloorB <- if (nrow(detRows))
   c(PASS = 0L, FAIL = 1L, WARN = 2L, INCONCLUSIVE = 3L)[[verdict]]
 }
 
-verdict <- .Verdict(genOk, ctrlOk, fixedOk, q1Fail, q2Fail, powerFloorC)
+gibbsAccept <- results[["gibbs_spr"]]$accept
+verdict <- .Verdict(genOk, ctrlOk, fixedOk, q1Fail, q2Fail, powerFloorC,
+                    gibbsAccept)
 
 .FmtArm <- function(r) {
   hdr <- sprintf("  %-22s n=%d accept=%.3f  %s%s", r$name, r$n, r$accept,
@@ -602,12 +646,12 @@ magArms <- intersect(c("gibbs_spr", "gibbs_spr+br_1to1", "gibbs_spr+br_1to10",
 
 lines <- c(
   sprintf("VERDICT: %s", verdict),
+  sprintf("Commit:  %s", commit),
   "",
   "Harness: gibbs-spr-db -- exact pi-invariance MAGNITUDE + REGRESSION GATE",
-  "Role:    the non-invariance of gibbs_spr is already CONFIRMED analytically",
-  "         (esjd-allocation.md Q4). This harness measures HOW MUCH, and gates",
-  "         the fix. It is not evidence-of-existence.",
-  "Path:    fixture drives the MAIN partial-CL commit path (src/mcmc.cpp:1463-1466)",
+  "Role:    gates the corrected gibbs_spr kernel (GSPR-001, GSPR-004) and",
+  "         measures the magnitude of any deviation.",
+  "Path:    fixture drives the partial-CL path, gibbs_spr_impl()",
   sprintf(paste0("Target:  pi = Uniform{%d unrooted topologies} (x) ",
                  "Dirichlet(1,...,1) on %d fractions"), nTopos, nEdge),
   "Design:  x ~ pi exactly -> B sweeps of K -> compare. i.i.d. replicates; no",
@@ -620,6 +664,9 @@ lines <- c(
           alphaTest, length(gatedArms), nStats, alphaFam),
   sprintf("Tie gate: fail if P(bit-exact adjacent tie) > %.1g  (exact target 0)",
           tieMax),
+  sprintf(paste0("Power:   PASS requires detection at c = %.2f and every rung ",
+                 "below, and gibbs_spr acceptance >= %.2f"),
+          requiredFloorC, requiredAccept),
   "",
   "--- REFERENCE GENERATOR SELF-CHECK ---",
   sprintf("  uniform-topology chi2 p=%.4f over %d/%d buckets; exact ties=%d -> %s",
@@ -627,11 +674,11 @@ lines <- c(
           if (genOk) "OK" else "BROKEN"),
   "",
   "--- CONTROLS (harness validity) ---",
-  "  spr = spr_proposal_impl (src/proposals.cpp:121,161): tau ~ U(0,1) and",
+  "  spr = spr_proposal_impl() (src/proposals.cpp): tau ~ U(0,1) and",
   "  logHastings = log(lRegraft) - log(lMerge). Exactly correct.",
   .FmtArm(results[["spr"]]),
   .FmtArm(results[["branch_lengths"]]),
-  "  tbr = tbr_proposal_impl (src/tree_moves.cpp:492-494): second correct",
+  "  tbr = tbr_proposal_impl() (src/tree_moves.cpp): second correct",
   "  reference; corroborating only (compound move, larger surface).",
   .FmtArm(results[["tbr"]]),
   sprintf("  primary controls %s",
@@ -678,26 +725,24 @@ lines <- c(
                 ladder$cFrac, ladder$minP, ladder$relB,
                 ifelse(ladder$detect, "DETECTED", "not detected")),
         collapse = "\n"),
-  sprintf("  detection floor: smallest detected smooth violation c=%s at |relBias|=%s",
+  sprintf("  detection floor (that rung and all below it): c=%s at |relBias|=%s",
           ifelse(is.na(powerFloorC), "none",
                  formatC(powerFloorC, digits = 3)),
           ifelse(is.na(powerFloorB), "n/a",
                  formatC(powerFloorB, format = "g", digits = 3))),
   "",
-  "--- SECOND ACCUSED (report-only): weighted_spr, code 13 = GSPR-003 ---",
-  "  Independently CONFIRMED defective: omits the Jacobian",
-  "  log(lRegraft) - log(lMerge). Reported here as corroboration only; it never",
-  "  enters the gibbs_spr verdict and is not used as a control.",
+  "--- weighted_spr, code 13 (report-only) ---",
+  "  weighted_spr_impl() applies the SPR merge/split Jacobian (GSPR-003) and the",
+  "  bin-mixture proposal density. It never enters the gibbs_spr verdict and is",
+  "  not used as a control.",
   .FmtArm(results[["weighted_spr"]]),
   "",
   "--- LIMITATION ---",
-  "  beta = 0 makes the target exactly known and exactly sampleable, and the",
-  "  branch-length map (merge + 0.5*lReg split) is beta-independent, so a FAIL",
-  "  here is a FAIL at any beta. The converse does not hold: the MAGNITUDE",
+  "  beta = 0 makes the target exactly known and exactly sampleable, but every",
+  "  selection weight is then 1, so the selection-probability ratio is not",
+  "  exercised (see tests/testthat/test-gibbs-spr-candidates.R). The magnitude",
   "  numbers above are distortions of the beta = 0 target and need not equal",
-  "  the beta = 1 posterior distortion. The pi-null mass transfers most",
-  "  directly, since it is set by acceptance rate and branch-move dose rather",
-  "  than by the likelihood.",
+  "  the beta = 1 posterior distortion.",
   "",
   "--- INTERPRETATION ---",
   if (verdict == "WARN") {
@@ -710,29 +755,15 @@ lines <- c(
           collapse = "\n")
   } else if (verdict == "FAIL") {
     paste(c(
-      "  Controls pass, the corrected-kernel surrogate passes, and gibbs_spr",
-      "  deviates from the exact target: the gate is live and currently RED.",
-      sprintf("  Q4 confirmed empirically. Mechanism fingerprint: %.2f%% of gibbs_spr",
+      "  Controls and the corrected-kernel surrogate pass, and gibbs_spr,",
+      "  alone or composed with branch-length moves, deviates from the exact",
+      "  target: the gate is RED.",
+      sprintf(paste0("  %.2f%% of gibbs_spr states carry a bit-exact adjacent ",
+                     "edge tie (exact target 0%%)."),
               100 * results[["gibbs_spr"]]$tie$rate),
-      "  states carry a BIT-EXACT adjacent edge tie (exact target 0%), i.e. the",
-      "  deterministic 0.5*lReg split at src/mcmc.cpp:1463-1466.",
-      sprintf(paste0("  NOTE: the gibbs_spr TOPOLOGY marginal is clean ",
-                     "(chi2 p=%.3f, TV=%.5f vs H0 %.5f).
-",
-                     "  A harness that only checked topology frequencies would ",
-                     "have MISSED this entirely;
-",
-                     "  the defect is confined to the continuous part, exactly ",
-                     "as hastings-tree-moves.md
-  Sec.5 conceded ",
-                     "-- which is why that concession was not a defence."),
+      sprintf("  gibbs_spr topology marginal: chi2 p=%.3g, TV=%.5f (H0 %.5f).",
               results[["gibbs_spr"]]$topo$p, results[["gibbs_spr"]]$topo$tv,
-              results[["gibbs_spr"]]$topo$tvNull),
-      sprintf("  Q2: %s", if (q2Fail)
-        "the branch-move defence in hastings-tree-moves.md Sec.5 is refuted."
-        else "composite arms survive at this scale -- read against the power floor."),
-      "  Re-run after the fix: PASS is expected, and is meaningful because the",
-      "  corrected-kernel surrogate already passes the same gate."),
+              results[["gibbs_spr"]]$topo$tvNull)),
       collapse = "\n")
   } else if (verdict == "PASS") {
     sprintf(paste0(
@@ -742,9 +773,15 @@ lines <- c(
       "  above %.1g would be caught, so this null is informative above that floor."),
       powerFloorC, powerFloorB, tieMax)
   } else {
-    paste0("  INCONCLUSIVE: the power ladder detected no smooth violation, so ",
-           "a null on gibbs_spr would carry no information. Raise --reps / ",
-           "--sweeps.")
+    found <- if (is.na(powerFloorC)) "it detected none" else sprintf(
+      "its floor is c = %.2f (|relBias| = %.3g)",
+      powerFloorC, powerFloorB)
+    sprintf(paste0(
+      "  INCONCLUSIVE: PASS needs the power ladder to detect the violation at\n",
+      "  c = %.2f and every rung below (%s), and gibbs_spr to accept at\n",
+      "  least %.2f of moves (it accepted %.3f).\n",
+      "  gibbs_spr was not distinguished from pi, which certifies nothing."),
+      requiredFloorC, found, requiredAccept, gibbsAccept)
   }
 )
 
@@ -753,19 +790,22 @@ summaryObj <- list(
                 sweeps = nSweeps, refN = refMult * nReps, nChar = nChar,
                 quick = quick, alphaTest = alphaTest, alphaFamily = alphaFam,
                 tieMax = tieMax, gatedArms = gatedArms,
-                codePaths = c(mainPartialCl = "src/mcmc.cpp:1463-1466",
-                              qHet = "src/mcmc.cpp:1777-1780",
-                              fullFallback = "src/mcmc.cpp:1921-1924"),
+                codePaths = c(mainPartialCl = "gibbs_spr_impl",
+                              qHet = "gibbs_spr_impl_het",
+                              fullFallback = "gibbs_spr_impl_full"),
                 drivenPath = "mainPartialCl"),
   generatorCheck = list(buckets = genBuckets, chi2P = genChi2$p.value,
                         exactTies = genTies, ok = genOk),
   reference = list(statMat = refS$mat, topoTab = refTab),
   arms = results,
   powerLadder = ladder,
-  powerFloor = list(cFrac = powerFloorC, relBias = powerFloorB),
+  powerFloor = list(cFrac = powerFloorC, relBias = powerFloorB,
+                    requiredC = requiredFloorC,
+                    requiredAccept = requiredAccept),
   q1Fail = q1Fail, q2Fail = q2Fail,
   controlsOk = ctrlOk, gateOnCorrectKernelOk = fixedOk,
   verdict = verdict,
+  commit = commit,
   rVersion = utils::sessionInfo()$R.version$version.string)
 saveRDS(summaryObj, file.path(outDir, "summary.rds"))
 writeLines(lines, file.path(outDir, "verdict.txt"))
