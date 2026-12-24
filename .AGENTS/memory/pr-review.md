@@ -9,7 +9,8 @@ repository and cannot run R.
 
 Any PR that touches `src/`, `inst/include/MkPrime/`, inference semantics
 (likelihood, priors, proposals, adaptation, stopping rules) or a default.
-Everything else (docs, tests, CI, `dev/`) follows the normal review.
+Everything else (docs, tests, CI, `dev/`) follows the normal review. PRs already
+open when this rule landed join only if someone adds the label.
 
 ## The sequence
 
@@ -28,6 +29,17 @@ Everything else (docs, tests, CI, `dev/`) follows the normal review.
 
 The PR stays in draft until step 5, and GitHub will not merge a draft. Only the
 maintainer merges.
+
+## Who picks it up
+
+No scheduled sweep watches these labels, so say in your final message that the
+PR is waiting for Codex; the maintainer starts that session. Keep the authoring
+session until its PR is ready: archiving it leaves nobody to answer Codex.
+
+```bash
+gh pr list --label attn-codex     # Codex's queue
+gh pr list --label attn-claude    # Claude's queue
+```
 
 ## The brief
 
