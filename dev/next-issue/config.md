@@ -31,6 +31,9 @@ touch there is a coordination cost, not a dependency, and still branches from
 GH_TOKEN=$CLAUDE_GH_TOKEN gh pr create --base main --head <branch> --reviewer ms609 --body-file <file>
 ```
 
+Where `AGENTS.md` sends the PR to Codex first, swap `--reviewer ms609` for
+`--draft --label attn-codex` and follow `.AGENTS/memory/pr-review.md`.
+
 Reads need no token prefix; `gh repo set-default` already points at the fork.
 Never `export GH_TOKEN` — it silently re-identifies anything the human runs in
 the same shell.
