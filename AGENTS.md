@@ -89,6 +89,12 @@ No file carries a status column.
 `dev/red-team/findings-archive.md` and `dev/profiling/findings-archive.md` are
 **frozen** anti-duplication memory.
 
+## Codex reviews the riskier PRs first
+
+A PR touching `src/`, `inst/include/MkPrime/`, inference semantics or a default
+opens as a **draft** labelled `attn-codex`, without `--reviewer`. Follow
+`.AGENTS/memory/pr-review.md`. Only the maintainer merges, whatever the PR.
+
 ## `NEWS.md` is empty, and stays empty
 
 **Do not write to `NEWS.md`.** 
@@ -125,6 +131,7 @@ before starting work in that area:
 | `performance.md`          | Running benchmarks, doing VTune profiling, interpreting hot-path data |
 | `naming-conventions.md`   | Adding R files, writing roxygen, naming new functions or parameters |
 | `validation-datasets.md`  | Picking a dataset for an MCMC test or validation study |
+| `pr-review.md`            | Opening, reviewing or answering a PR that needs Codex review, or one labelled `attn-*` |
 | `testing.md`              | Adding or modifying `tests/testthat/`, choosing test budgets |
 | `subprocess-runmkprime.md`| Running `RunMkPrime()` from a bash subprocess (triple-guard for runaway) |
 
