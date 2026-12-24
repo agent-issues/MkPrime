@@ -32,7 +32,7 @@ GH_TOKEN=$CLAUDE_GH_TOKEN gh pr create --base main --head <branch> --reviewer ms
 ```
 
 Where `AGENTS.md` sends the PR to Codex first, swap `--reviewer ms609` for
-`--draft --label attn-codex` and follow `.AGENTS/memory/pr-review.md`. The report
+`--draft`, then add `attn-codex` as `.AGENTS/memory/pr-review.md` shows. The report
 lists these chips as **not** to be archived until their PR is marked ready.
 
 Reads need no token prefix; `gh repo set-default` already points at the fork.

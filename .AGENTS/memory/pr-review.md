@@ -62,8 +62,14 @@ Claim by removing your label, **before reading anything else**:
 GH_TOKEN="$TOKEN" gh api -X DELETE repos/agent-issues/MkPrime/issues/<N>/labels/attn-codex
 ```
 
-Success means it is yours; a 404 means another session has it, so leave it
-alone. Do not use `gh pr edit --remove-label`, which hides the race.
+Hand over by adding the other label:
+
+```bash
+GH_TOKEN="$TOKEN" gh api -X POST repos/agent-issues/MkPrime/issues/<N>/labels -f 'labels[]=attn-claude'
+```
+
+A successful removal means it is yours; a 404 means another session has it, so
+leave it alone. `gh pr edit` fails on this repo, for adding and removing alike.
 
 Then post the **claim record**, `**Codex** (<model>) claimed this for <head SHA>`,
 and keep its id. It is the turn's only top-level comment: end the turn by
@@ -122,3 +128,10 @@ GH_TOKEN="$TOKEN" gh api -X POST repos/agent-issues/MkPrime/pulls/<N>/comments/<
 
 Resolve a thread once it is settled. A disputed blocker stays open until Codex
 rechecks it or the maintainer accepts the risk.
+
+```bash
+gh api graphql -F n=<N> -f query='query($n:Int!){repository(owner:"agent-issues",name:"MkPrime"){
+  pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{databaseId}}}}}}}'
+GH_TOKEN="$TOKEN" gh api graphql -f t=<thread id> -f query='mutation($t:ID!){
+  resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}'
+```
