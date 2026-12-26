@@ -54,6 +54,20 @@ u <- read.csv(file.path(work, "out", "u_estimates.csv"))
 ok("u is k' - kObs per character",
    identical(u$char_idx, c(1L, 3L)) && isTRUE(all.equal(u$u_post_mean, c(.5, 1))))
 
+## Some recorded summaries hold neither kObs nor char_idx.
+old <- file.path(work, "old")
+dir.create(old)
+saveRDS(list(tree_idx = 1L, rep_idx = 1L, arm = "mk", n_samples = 40L,
+             n_trees_kept = 2L, cid = c(0.2, 0.2), kp_means = numeric(0)),
+        file.path(old, "mk_t01_r01.rds"))
+writeLines("stale", file.path(old, "u_estimates.csv"))
+rc <- Rscript(c("data-raw/collate_results.R", old))
+tab <- read.csv(file.path(old, "summary.csv"))
+ok("a summary without kObs has no character count, not zero",
+   rc$status == 0L && is.na(tab$n_char) && is.na(tab$mean_kObs))
+ok("an earlier u_estimates.csv is not left beside the new summary",
+   !identical(readLines(file.path(old, "u_estimates.csv")), "stale"))
+
 ## ---- m131-analyse-warmup.R --------------------------------------------------
 warmup <- file.path(work, "m131")
 dir.create(warmup)

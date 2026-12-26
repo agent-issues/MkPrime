@@ -89,14 +89,14 @@ summary_df <- do.call(rbind, lapply(seq_along(results), function(i) {
     data.frame(arm = arm[i], tree_idx = tree[i], rep_idx = rep_[i]),
     tree_props(tree[i]),
     data.frame(
-      n_char        = length(r$kObs),
+      n_char        = if (length(r$kObs)) length(r$kObs) else NA,
       n_samples     = r$n_samples,
       n_trees_kept  = r$n_trees_kept,
       incomplete    = if (is.null(r$incomplete)) NA else r$incomplete,
       mean_cid      = mean(r$cid, na.rm = TRUE),
       median_cid    = median(r$cid, na.rm = TRUE),
-      mean_kObs     = mean(r$kObs),
-      mean_u_post   = if (length(r$kp_means)) {
+      mean_kObs     = if (length(r$kObs)) mean(r$kObs) else NA_real_,
+      mean_u_post   = if (length(r$kp_means) && length(r$kObs)) {
         mean(r$kp_means) - mean(r$kObs)
       } else NA_real_
     )
@@ -113,23 +113,28 @@ summary_df <- summary_df[order(summary_df$arm, summary_df$tree_idx,
 # ---- One row per arm, dataset and character -----------------------------------
 # Characters are paired on char_idx. A summary without it predates the
 # recorded character order (#54), so its k' cannot be paired with kObs.
-u_df <- do.call(rbind, lapply(seq_along(results), function(i) {
+hasKp <- lengths(lapply(results, `[[`, "kp_means")) > 0L
+paired <- hasKp & vapply(results, function(r) {
+  length(r$char_idx) == length(r$kObs) && length(r$kp_means) == length(r$kObs)
+}, FALSE)
+if (any(hasKp & !paired)) {
+  cat(sprintf("  k' left out of u_estimates.csv, unpaired: %d summaries\n",
+              sum(hasKp & !paired)))
+}
+u_df <- do.call(rbind, c(list(data.frame(
+  arm = character(0), tree_idx = integer(0), rep_idx = integer(0),
+  char_idx = integer(0), kObs = integer(0), u_post_mean = numeric(0)
+)), lapply(which(paired), function(i) {
   r <- results[[i]]
-  if (!length(r$kp_means) || length(r$char_idx) != length(r$kObs) ||
-      length(r$kp_means) != length(r$kObs)) {
-    return(NULL)
-  }
   data.frame(arm = arm[i], tree_idx = tree[i], rep_idx = rep_[i],
              char_idx = r$char_idx, kObs = r$kObs,
              u_post_mean = unname(r$kp_means) - r$kObs)
-}))
+})))
 
 write.csv(summary_df, file.path(out_dir, "summary.csv"), row.names = FALSE)
 cat(sprintf("\nWrote summary.csv      (%d rows)\n", nrow(summary_df)))
-if (!is.null(u_df)) {
-  write.csv(u_df, file.path(out_dir, "u_estimates.csv"), row.names = FALSE)
-  cat(sprintf("Wrote u_estimates.csv  (%d rows)\n", nrow(u_df)))
-}
+write.csv(u_df, file.path(out_dir, "u_estimates.csv"), row.names = FALSE)
+cat(sprintf("Wrote u_estimates.csv  (%d rows)\n", nrow(u_df)))
 
 # ---- Quick summary stats -----------------------------------------------------
 cat("\n--- CID by arm; delta positive = further from the true tree than Mk ---\n")
