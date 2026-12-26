@@ -186,8 +186,8 @@ test_that("marginal-k charLL cache is bit-identical to fresh recompute after p-m
 # DOES invalidate charLLCacheReady.  If the cache were consulted after case 0
 # at the proposed (new treeLength) and then rolled back to the old treeLength,
 # the next eval_full_loglik_cpp would see wrong raw LLs.  The invariant is
-# that charLLCacheReady=false is set at the top of do_move_impl for all non-30
-# moves (lines 4475-4476 of mcmc.cpp).
+# that do_move_impl sets charLLCacheReady=false before any move that can change
+# the raw LLs.
 #
 # We test this indirectly: after a case-0 move the fresh recompute at the
 # same state must match eval_full_loglik_cpp (which rebuilds from scratch when

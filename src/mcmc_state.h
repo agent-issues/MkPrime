@@ -647,7 +647,8 @@ void compute_per_kprime_log_lik(
     Rcpp::IntegerVector parent, Rcpp::IntegerVector child,
     Rcpp::NumericVector edgeLen,
     Rcpp::NumericVector acrvRates,
-    KprimeCharWeights& out);
+    KprimeCharWeights& out,
+    bool reuseCharLL = false);
 
 // ---------------------------------------------------------------------------
 // Marginal-k evaluator (v1: geometric arm only).
@@ -705,8 +706,9 @@ double cpp_log_likelihood_marginal(
 //   Tier 1 — per-(char, ko) `charLLCache` (Option A', shipped in PR-B):
 //     Stores the raw per-(transformational char, k-offset) log-likelihood
 //     after ascertainment + relabelling corrections. Invalidated by every
-//     move except case 30 (mh_logit_p) — a p-move only changes the
-//     `log P(u | p)` weights consumed by the per-character logSumExp.
+//     move that keeps_char_ll() does not name; a rejection restores it. A
+//     p-move only changes the `log P(u | p)` weights consumed by the
+//     per-character logSumExp.
 //     Lives on `McmcState::charLLCache` (vector<double>) +
 //     `McmcState::charLLNCand` (vector<int>) +
 //     `McmcState::charLLCacheReady` (bool).
@@ -725,8 +727,8 @@ double cpp_log_likelihood_marginal(
 //   nor Tier 2 are invalidated by case 30 (mh_logit_p). The per-character
 //   `log P(u | p)` weights are recomputed on each p-move from scratch
 //   (cheap: nTrans × kMaxKprimeCand scalar ops, no pruning). The candidate
-//   support is p-dependent, so it is re-derived at the new p; a p that needs
-//   candidates the fill never evaluated forces a cold refill (#255).
+//   support is p-dependent, so it is re-derived at the new p; candidates that
+//   p needs and the fill never evaluated are pruned then (#255, #570).
 //
 // Invalidation rules (Tier 2 currently mirrors Tier 1):
 //   | Move                        | Tier 1 (charLL)  | Tier 2 (per-(node,k)) |
@@ -735,7 +737,8 @@ double cpp_log_likelihood_marginal(
 //   | tree topology (5, 6, ...)   | invalidate_all   | invalidate_all        |
 //   | branch length (0, 4, 23..)  | invalidate_all   | invalidate_all        |
 //   | rate_log_sd (2, 31, 34)     | invalidate_all   | invalidate_all        |
-//   | rate_loss (1)               | invalidate_all   | invalidate_neo_only   |
+//   | rate_loss (1, 19, 40)       | valid            | invalidate_neo_only   |
+//   | extension parameters (41)   | valid            | valid                 |
 //   | rate_neo (3)                | invalidate_all   | invalidate_all        |
 //
 // Memory ceiling: Lazy allocation per ko slice. Worst case at 150 tips,

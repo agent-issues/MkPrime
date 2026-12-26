@@ -204,9 +204,9 @@ auxiliary flag $r$ is set, the chain is a chain on $(x, r)$. Its stationary law
 puts mass $\pi(x)\,a(x)$ on $r = 1$, where $a(x)$ is the probability that the
 flag is set at $x$, and the move preserves that only if
 $(\pi a)K_{35} = \pi a$, which fails unless $a$ is constant in $p$. The first
-implementation ran only on a warm cache. Every other move clears the cache on
-entry; an accepted MH move refills it, while a rejection, a refusal, a
-self-accepting multi-configuration move or a slice move leaves it cold. So
+implementation ran only on a warm cache. Every other move cleared the cache on
+entry; an accepted MH move refilled it, while a rejection, a refusal, a
+self-accepting multi-configuration move or a slice move left it cold. So
 whether the move fired depended on the preceding move's acceptance, which
 depends on $p$, and beside `scale_p` the move biased the posterior sd of $p$
 by up to 17% (#511). The move therefore refills a cold cache at the current
@@ -269,8 +269,7 @@ $u$ must match `rbeta(a+n, b+S+c_A)` in distribution.
    `state->logPrior = compute_log_prior`. On reject: leave `p`, `logLik` and
    `logPrior` untouched (the cache keeps any entry refill, made against the
    committed state). The new move id IS added to the entry/
-   reject carve-outs (the two `moveType != 30 && moveType != 35` guards in
-   `do_move_impl`, one on entry and one on the reject path) so
+   reject carve-outs (`keeps_char_ll()`, which `do_move_impl` consults) so
    that on *entry* a warm cache, filled at the current $p$ by the preceding
    move, is reused for the imputation — but on *accept* the move deliberately
    refills it cold. **Why cold and not warm** (see §6.7): the cached candidate *support*
