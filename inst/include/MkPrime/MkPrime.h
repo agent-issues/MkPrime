@@ -29,8 +29,15 @@
 // so log_likelihood() stays finite where version 2 underflowed to -Inf.
 // node_cl() and node_up() return the rescaled CLs, with shifts from
 // node_shift() and node_up_shift(); log_site_likelihoods() is new.
+//
+// Version 4 (no change of signature): Pruner::reject() restores the state at
+// checkpoint() after an evaluation followed by a change in the number of rate
+// categories or nodes; set_tree() keeps set_tip_partials() CLs when the number
+// of nodes changes; edges detached from the root, and negative or NaN edge
+// lengths, throw std::invalid_argument; lognormal_rates() is finite at any
+// finite sd, with results unchanged below an sd of about 37.
 
-#define MKPRIME_HEADER_API_VERSION 3
+#define MKPRIME_HEADER_API_VERSION 4
 
 #include "transition.h"
 #include "models.h"

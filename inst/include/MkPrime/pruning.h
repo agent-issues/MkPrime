@@ -127,8 +127,10 @@ class Pruner {
   }
 
   // Set or replace the tree. Edge lengths are in expected changes per
-  // character. Only nodes whose children or child edge lengths differ from
-  // the previous tree (and their ancestors) are marked dirty.
+  // character, and must be >= 0. Only nodes whose children or child edge
+  // lengths differ from the previous tree (and their ancestors) are marked
+  // dirty; tip CLs from set_tip_partials() are kept. Invalid input throws
+  // std::invalid_argument and leaves the Pruner unchanged.
   void set_tree(const int* parent, const int* child, const double* edgeLength,
                 int nEdge) {
     int nNode = 0;
@@ -138,6 +140,7 @@ class Pruner {
       if (parent[e] < 1 || child[e] < 1) {
         throw std::invalid_argument("Pruner: node numbers must be 1-based");
       }
+      require_length(edgeLength[e]);
     }
     if (nNode <= nTip_) throw std::invalid_argument("Pruner: no internal nodes");
 
@@ -168,13 +171,13 @@ class Pruner {
       }
     }
     if (!root) throw std::invalid_argument("Pruner: tree has no root");
+    std::vector<int> post = postorder(kids, root);
+    if (static_cast<int>(post.size()) != nNode - nTip_) {
+      throw std::invalid_argument("Pruner: a node is not connected to the root");
+    }
 
     const bool fresh = nNode != nNode_;
-    if (fresh) {
-      save_all_cls();
-      nNode_ = nNode;
-      allocate();
-    }
+    if (fresh) resize(nNode, rates_);
     for (int n = nTip_ + 1; n <= nNode; ++n) {
       bool changed = fresh || kids[n] != kids_[n];
       for (std::size_t i = 0; !changed && i < kids[n].size(); ++i) {
@@ -189,7 +192,7 @@ class Pruner {
     edgeOf_.swap(edgeOf);
     edgeChild_.assign(child, child + nEdge);
     root_ = root;
-    build_postorder();
+    post_.swap(post);
     // A node left dirty under the old tree may have new, clean ancestors.
     for (std::size_t i = 0; i < post_.size(); ++i) {
       const int n = post_[i];
@@ -199,12 +202,14 @@ class Pruner {
     }
   }
 
-  // Change one edge length; `edge` indexes the arrays given to set_tree().
+  // Change one edge length, to a value >= 0; `edge` indexes the arrays given
+  // to set_tree().
   void set_edge_length(int edge, double length) {
     require_tree();
     if (edge < 0 || edge >= static_cast<int>(edgeChild_.size())) {
       throw std::out_of_range("Pruner: edge index out of range");
     }
+    require_length(length);
     const int c = edgeChild_[edge];
     if (len_[c] == length) return;
     len_[c] = length;
@@ -236,15 +241,7 @@ class Pruner {
   void set_rates(const std::vector<double>& rates) {
     if (rates.empty()) throw std::invalid_argument("Pruner: `rates` is empty");
     if (rates.size() != rates_.size() && nNode_) {
-      save_all_cls();
-      // Tip CLs may have been set by set_tip_partials(); carry them over.
-      const std::vector<double> tips(node_cl(0, 1), node_cl(0, nTip_ + 1));
-      rates_ = rates;
-      allocate();
-      for (int cat = 0; cat < n_cat(); ++cat) {
-        double* dst = node_cl_mut(cat, 1);
-        for (std::size_t j = 0; j < tips.size(); ++j) dst[j] = tips[j];
-      }
+      resize(nNode_, rates);
     } else {
       rates_ = rates;
     }
@@ -499,23 +496,8 @@ class Pruner {
       cl_.swap(saved_.allCl);
       shift_.swap(saved_.allShift);
       scaled_.swap(saved_.allScaled);
-    } else {
-      const std::size_t block = n_cat() * stride_;
-      const std::size_t shiftBlock = static_cast<std::size_t>(n_cat()) * nChar_;
-      for (std::size_t i = 0; i < journalNodes_.size(); ++i) {
-        const int n = journalNodes_[i];
-        for (int cat = 0; cat < n_cat(); ++cat) {
-          double* dst = node_cl_mut(cat, n);
-          const double* src = journalCl_.data() + i * block + cat * stride_;
-          for (std::size_t j = 0; j < stride_; ++j) dst[j] = src[j];
-          int* shDst = shift_slot(shift_, cat, n);
-          const int* shSrc = journalShift_.data() + i * shiftBlock + cat * nChar_;
-          for (int c = 0; c < nChar_; ++c) shDst[c] = shSrc[c];
-          scaled_[static_cast<std::size_t>(cat) * (nNode_ + 1) + n] =
-            journalScaled_[i * n_cat() + cat];
-        }
-      }
     }
+    replay_journal();
     accept();
   }
 
@@ -571,6 +553,12 @@ class Pruner {
 
   void require_tree() const {
     if (!nNode_) throw std::logic_error("Pruner: call set_tree() first");
+  }
+
+  static void require_length(double length) {
+    if (!(length >= 0.0)) {  // negated to catch NaN
+      throw std::invalid_argument("Pruner: edge lengths must be >= 0");
+    }
   }
 
   void require_marginals() const {
@@ -631,6 +619,22 @@ class Pruner {
     for (int c = 0; c < nChar_; ++c) siteLik_[c] *= invNCat;
   }
 
+  // Reallocate for a new number of nodes or rate categories. Tip CLs may have
+  // been set by set_tip_partials(), so carry them over.
+  void resize(int nNode, const std::vector<double>& rates) {
+    save_all_cls();
+    std::vector<double> tips;
+    if (nNode_) tips.assign(node_cl(0, 1), node_cl(0, nTip_ + 1));
+    nNode_ = nNode;
+    rates_ = rates;
+    allocate();
+    if (tips.empty()) return;
+    for (int cat = 0; cat < n_cat(); ++cat) {
+      double* dst = node_cl_mut(cat, 1);
+      for (std::size_t j = 0; j < tips.size(); ++j) dst[j] = tips[j];
+    }
+  }
+
   void allocate() {
     cl_.assign(static_cast<std::size_t>(n_cat()) * (nNode_ + 1) * stride_, 0.0);
     shift_.assign(static_cast<std::size_t>(n_cat()) * (nNode_ + 1) * nChar_, 0);
@@ -663,7 +667,9 @@ class Pruner {
     }
   }
 
-  // Before a reallocation inside a proposal, keep the whole CL array.
+  // Before a reallocation inside a proposal, keep the whole CL array. Nodes
+  // the proposal has already overwritten are in the journal, which reject()
+  // replays over it.
   void save_all_cls() {
     if (inProposal_ && !saved_.hasAllCl) {
       saved_.allCl = cl_;
@@ -687,6 +693,26 @@ class Pruner {
     }
   }
 
+  // Restore journalled nodes. The journal is written only before the first
+  // reallocation of a proposal, so it has the layout at checkpoint().
+  void replay_journal() {
+    const std::size_t shiftStride = nChar_;
+    std::size_t from = 0;
+    for (std::size_t i = 0; i < journalNodes_.size(); ++i) {
+      const int n = journalNodes_[i];
+      for (int cat = 0; cat < n_cat(); ++cat, ++from) {
+        double* dst = node_cl_mut(cat, n);
+        const double* src = journalCl_.data() + from * stride_;
+        for (std::size_t j = 0; j < stride_; ++j) dst[j] = src[j];
+        int* shDst = shift_slot(shift_, cat, n);
+        const int* shSrc = journalShift_.data() + from * shiftStride;
+        for (int c = 0; c < nChar_; ++c) shDst[c] = shSrc[c];
+        scaled_[static_cast<std::size_t>(cat) * (nNode_ + 1) + n] =
+          journalScaled_[from];
+      }
+    }
+  }
+
   void mark_dirty(int node) {
     while (node && !dirty_[node]) {
       dirty_[node] = 1;
@@ -694,21 +720,24 @@ class Pruner {
     }
   }
 
-  void build_postorder() {
-    post_.clear();
-    std::vector<int> stack(1, root_);
+  // Internal nodes reached from `root`, children first.
+  std::vector<int> postorder(const std::vector<std::vector<int> >& kids,
+                             int root) const {
+    std::vector<int> post;
+    std::vector<int> stack(1, root);
     while (!stack.empty()) {
       const int n = stack.back();
       stack.pop_back();
       if (n <= nTip_) continue;
-      post_.push_back(n);
-      for (std::size_t i = 0; i < kids_[n].size(); ++i) stack.push_back(kids_[n][i]);
+      post.push_back(n);
+      for (std::size_t i = 0; i < kids[n].size(); ++i) stack.push_back(kids[n][i]);
     }
-    for (std::size_t i = 0, j = post_.size(); i + 1 < j; ++i, --j) {
-      const int tmp = post_[i];
-      post_[i] = post_[j - 1];
-      post_[j - 1] = tmp;
+    for (std::size_t i = 0, j = post.size(); i + 1 < j; ++i, --j) {
+      const int tmp = post[i];
+      post[i] = post[j - 1];
+      post[j - 1] = tmp;
     }
+    return post;
   }
 
   void recompute(int n) {

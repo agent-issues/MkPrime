@@ -39,6 +39,13 @@ test_that("refactored pruning is bit-identical to the legacy code", {
   rates <- header_lognormal_rates(0.6, qnorm((seq_len(4) - 0.5) / 4))
   expect_identical(rates, legacy$legacy_acrv_rates(0.6, 4L,
                                                    qnorm((1:4 - 0.5) / 4)))
+  for (nCat in c(4L, 6L)) {
+    z <- qnorm((seq_len(nCat) - 0.5) / nCat)
+    for (sd in c(1e-8, seq(0.05, 5, by = 0.05), 10, 20, 35)) {
+      expect_identical(header_lognormal_rates(sd, z),
+                       legacy$legacy_acrv_rates(sd, nCat, z))
+    }
+  }
 
   for (tr in list(unrooted, rooted)) {
     p <- tr$edge[, 1]

@@ -43,6 +43,13 @@ test_that("initValues set the state and its likelihood", {
   expect_identical(st$log_prior, LogPrior(st, fx$model, fx$mkd))
 })
 
+test_that("a chain can start at a large rate_log_sd", {
+  fx <- .InitValuesFixture()
+  st <- .InitState(fx$tree, fx$mkd, fx$model,
+                   initValues = list(rate_log_sd = 40))
+  expect_true(is.finite(st$log_lik))
+})
+
 test_that("invalid initValues are rejected", {
   fx <- .InitValuesFixture()
   init <- function(...) {

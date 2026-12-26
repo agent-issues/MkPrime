@@ -20,6 +20,30 @@ test_that("DiscreteLognormalRates are sorted ascending", {
 })
 
 
+test_that("DiscreteLognormalRates does not underflow at large sd", {
+  for (nCat in c(1, 4, 5, 6)) {
+    z <- qnorm((seq_len(nCat) - 0.5) / nCat)
+    for (sd in c(seq(30, 45, by = 0.25), 100, 1e4, 1e200, 1.7e308)) {
+      rates <- DiscreteLognormalRates(sd, nCat)
+      expect_true(all(is.finite(rates)))
+      expect_equal(mean(rates), 1, tolerance = 1e-12)
+      expect_equal(rates, header_lognormal_rates(sd, z), tolerance = 1e-12)
+    }
+  }
+})
+
+
+test_that("DiscreteLognormalRates is the direct formula at ordinary sd", {
+  for (nCat in c(1, 4, 5, 6)) {
+    midpoints <- (seq_len(nCat) - 0.5) / nCat
+    for (sd in c(1e-6, 0.01, seq(0.05, 35, by = 0.05))) {
+      direct <- exp(qnorm(midpoints, mean = -sd ^ 2 / 2, sd = sd))
+      expect_identical(DiscreteLognormalRates(sd, nCat), direct / mean(direct))
+    }
+  }
+})
+
+
 test_that("ACRV with uniform rates (all 1) matches non-ACRV", {
   tree <- read.tree(text = "((t1:0.2,t2:0.3):0.1,(t3:0.15,t4:0.25):0.1);")
   tree <- Preorder(tree)
