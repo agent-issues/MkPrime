@@ -96,22 +96,26 @@ test_that(".AppendText waits while a file is out of reach (#658)", {
   away <- file.path(dir, "away")
   writeBin(charToRaw("start\n"), tf)
   text <- "one\ntwo\n"
-  # Lost before the first attempt, and found before the second.
+  skip_if_not_installed("callr")
+  ReturnSoon <- function() {
+    callr::r_bg(function(from, to) {
+      Sys.sleep(0.5)
+      file.rename(from, to)
+    }, list(away, tf))
+  }
+  waits <- rep(0.1, 200)
+  # Out of reach when the first attempt is made.
   file.rename(tf, away)
-  waited <- 0L
-  local_mocked_bindings(Sys.sleep = function(time) {
-    waited <<- waited + 1L
-    if (waited == 3L) file.rename(away, tf)
-  }, .package = "base")
-  .AppendText(text, tf, waits = rep(0, 4))
+  proc <- ReturnSoon()
+  .AppendText(text, tf, waits = waits)
   expect_identical(readLines(tf), c("start", "one", "two"))
 
-  # Lost as soon as it is written to.
-  waited <- 0L
-  .AppendText("three\n", tf, waits = rep(0, 4),
+  # Out of reach as soon as it is written to.
+  .AppendText("three\n", tf, waits = waits,
               Write = function(bytes, file) {
                 .AppendBytes(bytes, file)
                 file.rename(tf, away)
+                proc <<- ReturnSoon()
               })
   expect_identical(readLines(tf), c("start", "one", "two", "three"))
 
