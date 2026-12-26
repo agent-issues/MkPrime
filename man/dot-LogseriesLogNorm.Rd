@@ -16,7 +16,8 @@ Scalar.
 }
 \description{
 \verb{log(sum_\{k >= 2\} c^k / k) = log(-log(1 - c) - c)}. The subtraction
-cancels at small \code{c}, where the series is summed directly instead. Mirrors
+cancels at small \code{c}, where the series is summed directly instead; below
+\code{1e-100}, as \verb{c^2 sum c^(k - 2) / k}, whose terms do not underflow. Mirrors
 \code{mkp::logseries_log_norm()} in \code{src/prior_math.h}; with a finite \code{K}, the
 sum over \verb{2 <= k <= K}, mirroring \code{mkp::logseries_log_norm_capped()}.
 }

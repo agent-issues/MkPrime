@@ -379,3 +379,35 @@ test_that("the logseries k' pmf sums to 1 over its support k' >= 2", {
                  tolerance = 1e-12, info = c_ls)
   }
 })
+
+
+test_that("the logseries normaliser survives a c whose c^k underflows (#512)", {
+  for (c_ls in c(1e-120, 1e-170, 1e-300)) {
+    # The sum is c^2 / 2 to within c / 1.5 relative.
+    expected <- 2 * log(c_ls) - log(2)
+    expect_equal(MkPrime:::.LogseriesLogNorm(c_ls), expected, info = format(c_ls))
+    expect_equal(MkPrime:::.LogseriesLogNorm(c_ls, 200L), expected,
+                 info = format(c_ls))
+    expect_equal(MkPrime:::logseries_log_norm_cpp(c_ls), expected,
+                 info = format(c_ls))
+  }
+  tree <- Preorder(
+    ape::read.tree(text = "((t1:0.1,t2:0.2):0.15,(t3:0.1,t4:0.3):0.2);")
+  )
+  mat <- matrix(c(0, 1, 0, 1), 4, 1, dimnames = list(paste0("t", 1:4), NULL))
+  mkd <- MkPrimeData(MatrixToPhyDat(mat))
+  model <- MkPrime:::.FinalizeModel(
+    MkPrimeModel(kPrimePrior = "logseries", kprimeLogseriesC = 1e-170,
+                 expSteps = 10),
+    tree, mkd
+  )
+  state <- list(tree = tree, tree_length = 0.5,
+                rel_br_lengths = tree$edge.length / sum(tree$edge.length),
+                rate_loss = 1, rate_log_sd = 0.2, rate_neo = 1, kPrime = 2L,
+                log_lik = 0, log_prior = 0)
+  lpR <- MkPrime:::LogPrior(state, model, mkd)
+  lpCpp <- eval_log_prior_cpp(MkPrime:::.InitMcmcData(mkd, model),
+                              MkPrime:::.InitMcmcChain(state))
+  expect_true(is.finite(lpR))
+  expect_equal(lpCpp, lpR, tolerance = 1e-10)
+})

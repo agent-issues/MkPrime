@@ -99,10 +99,8 @@
 #'   of states. This is the marginal distribution of one component of a
 #'   symmetric `Dirichlet(beta_scale, ..., beta_scale)`. See the
 #'   \strong{Q-matrix heterogeneity} section below for details.
-#' @param nBetaCat Integer. Number of equal-probability Beta bins for the
-#'   heterogeneity discretisation. Default `4L`. Higher values increase
-#'   accuracy at the cost of compute time (scales linearly with `nBetaCat`).
-#'   Ignored when `qHeterogeneity = FALSE`.
+#' @param nBetaCat Integer from 1 to 16 giving the number of equal-probability
+#'   Beta bins in the heterogeneity discretization.
 #' @param betaScaleShape,betaScaleRate Shape and rate for the Gamma prior
 #'   on `beta_scale` (the symmetric Dirichlet concentration parameter).
 #'   Defaults: shape = 1, rate = 1. Ignored when `qHeterogeneity = FALSE`.
@@ -199,26 +197,7 @@ MkPrimeModel <- function(
   priorOnClassRateLogSd <- match.arg(priorOnClassRateLogSd)
   likelihoodMode <- match.arg(likelihoodMode)
 
-  if (identical(likelihoodMode, "marginal_k")) {
-    if (!identical(kPrimePrior, "geometric")) {
-      cli::cli_abort(c(
-        "{.code likelihoodMode = \"marginal_k\"} requires
-         {.code kPrimePrior = \"geometric\"} in v1.",
-        i = "Got {.code kPrimePrior = \"{kPrimePrior}\"}.",
-        i = "Other arms (empirical_geometric / beta_geometric / logseries)
-             are scheduled as section 11 follow-ups in
-             {.file dev/notes/2026-05-28-marginal-k-plan.md}."
-      ))
-    }
-    if (isTRUE(qHeterogeneity)) {
-      cli::cli_abort(c(
-        "{.code likelihoodMode = \"marginal_k\"} cannot be combined with
-         {.code qHeterogeneity = TRUE}.",
-        i = "Het + marginal-k is deferred to v1.x (plan section 13).",
-        i = "Drop one of the two."
-      ))
-    }
-  }
+  .CheckLikelihoodMode(likelihoodMode, kPrimePrior, qHeterogeneity)
   # kprimeTruncK is the truncation cap K on k' for every prior (#392), each
   # renormalised over its capped support (MARGINAL-K-TRUNC-001), so the Gibbs
   # sweep enumerates the whole support. The C++ candidate cap
@@ -254,12 +233,9 @@ MkPrimeModel <- function(
   .CheckLogseriesC(kPrimePrior, kprimeLogseriesC)
   .CheckClassRateConcentration(classRateConcentration)
 
+  nBetaCat <- .CheckNBetaCat(nBetaCat)
   # M-052: validate Het parameters
   if (isTRUE(qHeterogeneity)) {
-    nBetaCat <- as.integer(nBetaCat)
-    if (nBetaCat < 1L || nBetaCat > 16L) {
-      cli::cli_abort("{.arg nBetaCat} must be between 1 and 16 (got {nBetaCat}).")
-    }
     if (betaScaleShape <= 0 || betaScaleRate <= 0) {
       cli::cli_abort(
         "{.arg betaScaleShape} and {.arg betaScaleRate} must be positive."
@@ -406,6 +382,60 @@ MkPrimeModel <- function(
 }
 
 
+# Consumers test likelihoodMode with identical(..., "marginal_k"), so any
+# other value silently runs sampled_k. NULL predates the field.
+.CheckLikelihoodMode <- function(likelihoodMode, kPrimePrior, qHeterogeneity) {
+  if (is.null(likelihoodMode)) {
+    # Return:
+    return(invisible(NULL))
+  }
+  if (!(is.character(likelihoodMode) && length(likelihoodMode) == 1L &&
+          likelihoodMode %in% c("sampled_k", "marginal_k"))) {
+    cli::cli_abort(c(
+      "{.arg likelihoodMode} must be {.val sampled_k} or {.val marginal_k}.",
+      x = "Got {.val {likelihoodMode}}."
+    ))
+  }
+  if (identical(likelihoodMode, "marginal_k")) {
+    if (!identical(kPrimePrior, "geometric")) {
+      cli::cli_abort(c(
+        "{.code likelihoodMode = \"marginal_k\"} requires
+         {.code kPrimePrior = \"geometric\"} in v1.",
+        i = "Got {.code kPrimePrior = \"{kPrimePrior}\"}.",
+        i = "Other arms (empirical_geometric / beta_geometric / logseries)
+             are scheduled as section 11 follow-ups in
+             {.file dev/notes/2026-05-28-marginal-k-plan.md}."
+      ))
+    }
+    if (isTRUE(qHeterogeneity)) {
+      cli::cli_abort(c(
+        "{.code likelihoodMode = \"marginal_k\"} cannot be combined with
+         {.code qHeterogeneity = TRUE}.",
+        i = "Het + marginal-k is deferred to v1.x (plan section 13).",
+        i = "Drop one of the two."
+      ))
+    }
+  }
+  # Return:
+  invisible(NULL)
+}
+
+
+# C++ keeps the bins in buffers of 16 and divides by nBetaCat; the value
+# reaches C++ whether or not qHeterogeneity is on.
+.CheckNBetaCat <- function(nBetaCat) {
+  if (!(is.numeric(nBetaCat) && length(nBetaCat) == 1L &&
+          is.finite(nBetaCat) && nBetaCat == round(nBetaCat) &&
+          nBetaCat >= 1 && nBetaCat <= 16)) {
+    cli::cli_abort(
+      "{.arg nBetaCat} must be a whole number between 1 and 16 (got {.val {nBetaCat}})."
+    )
+  }
+  # Return:
+  as.integer(nBetaCat)
+}
+
+
 # cpp_log_prior has no guard on c: outside (0, 1) it returns NaN, which
 # silently rejects every move.
 .CheckLogseriesC <- function(kPrimePrior, kprimeLogseriesC) {
@@ -520,6 +550,14 @@ MkPrimeModel <- function(
            {.code k' >= 2}."
     ))
   }
+  if (forced && identical(kPrimePrior, "beta_geometric")) {
+    cli::cli_warn(c(
+      "This {.val beta_geometric} model was saved with
+       {.code priorVariant = \"conditional\"}, a prior on {.code k' - kObs}.",
+      i = "It now places its prior on {.code k' - 2}, so it no longer targets
+           the posterior it was saved with."
+    ))
+  }
   # Return:
   invisible(NULL)
 }
@@ -546,6 +584,11 @@ MkPrimeModel <- function(
   .CheckTransformationalCoding(model$coding, model$relabel, mkd)
   .CheckPriorEnums(model$kPrimePrior)
   .CheckPriorVariant(model$priorVariant, model$kPrimePrior)
+  .CheckLikelihoodMode(model$likelihoodMode, model$kPrimePrior,
+                      model$qHeterogeneity)
+  if (!is.null(model$nBetaCat)) {
+    model$nBetaCat <- .CheckNBetaCat(model$nBetaCat)
+  }
   if (!is.null(model$kprimeTruncK)) {
     model$kprimeTruncK <- .CheckKprimeTruncK(model$kprimeTruncK)
   }
@@ -684,7 +727,8 @@ MkPrimeModel <- function(
 #' Log normalising constant of the logseries prior on `k' >= 2`
 #'
 #' `log(sum_{k >= 2} c^k / k) = log(-log(1 - c) - c)`. The subtraction
-#' cancels at small `c`, where the series is summed directly instead. Mirrors
+#' cancels at small `c`, where the series is summed directly instead; below
+#' `1e-100`, as `c^2 sum c^(k - 2) / k`, whose terms do not underflow. Mirrors
 #' `mkp::logseries_log_norm()` in `src/prior_math.h`; with a finite `K`, the
 #' sum over `2 <= k <= K`, mirroring `mkp::logseries_log_norm_capped()`.
 #' @param c Scalar in (0, 1).
@@ -692,6 +736,11 @@ MkPrimeModel <- function(
 #' @return Scalar.
 #' @keywords internal
 .LogseriesLogNorm <- function(c, K = Inf) {
+  if (c < 1e-100) {
+    k <- seq.int(2L, min(K, 60))
+    # Return:
+    return(2 * log(c) + log(sum(c ^ (k - 2) / k)))
+  }
   s <- if (is.finite(K)) {
     k <- seq.int(2L, K)
     sum(c ^ k / k)

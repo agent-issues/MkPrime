@@ -22,6 +22,7 @@
 #include <limits>
 #include "mkn_rates.h"
 #include "f81.h"
+#include "het_bins.h"
 #include "../inst/include/MkPrime/acrv.h"
 #include "../inst/include/MkPrime/scaling.h"
 
@@ -1395,31 +1396,11 @@ static inline double evaluate_swap_const_prob(
 // ---------------------------------------------------------------------------
 // M-114: Beta discretization for Q-heterogeneity
 //
-// Duplicated from mcmc_likelihood.cpp::compute_het_bins (which is file-local).
-// Discretizes Beta(α, (k-1)α) into nBins equal-probability bins, each
-// represented by its conditional mean.
+// See mkp::het_beta_bins (het_bins.h).
 // ---------------------------------------------------------------------------
 static void gibbs_compute_het_bins(double alpha, int k, int nBins,
                                     double* bins) {
-  double a = alpha;
-  double b = (k - 1.0) * alpha;
-  for (int i = 0; i < nBins; ++i) {
-    double lo = R::qbeta((double)i / nBins, a, b, 1, 0);
-    double hi = R::qbeta((double)(i + 1) / nBins, a, b, 1, 0);
-    if (hi - lo < 1e-15) {
-      bins[i] = 0.5 * (lo + hi);
-      continue;
-    }
-    double p_lo = R::pbeta(lo, a + 1.0, b, 1, 0);
-    double p_hi = R::pbeta(hi, a + 1.0, b, 1, 0);
-    double denom = R::pbeta(hi, a, b, 1, 0) - R::pbeta(lo, a, b, 1, 0);
-    if (denom < 1e-300) {
-      bins[i] = 0.5 * (lo + hi);
-    } else {
-      // A mean can round above 1, whose rate would overflow.
-      bins[i] = std::min(1.0, (a / (a + b)) * (p_hi - p_lo) / denom);
-    }
-  }
+  mkp::het_beta_bins(alpha, k, nBins, bins);
 }
 
 
