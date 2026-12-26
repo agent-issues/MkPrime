@@ -3,7 +3,8 @@
 # Extends cid_three_prior.R with the mk_kp1 reference arm.
 
 SUMMARY_DIR <- "dev/pilots/2026-05-12-prior-validation/summary"
-EG_CID      <- "C:/Users/pjjg18/GitHub/mkprime/report-data/mkp-eg-260/cid_compare_260.rds"
+EG_CID      <- file.path(Sys.getenv("MKPRIME_DIR", "../mkprime"),
+                         "report-data/mkp-eg-260/cid_compare_260.rds")
 OUT_DIR     <- "dev/pilots/2026-05-12-prior-validation/analysis"
 
 per_task_cid <- function(prefix, label) {

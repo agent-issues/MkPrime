@@ -61,6 +61,25 @@ ground_truth_mean <- function(trace) {
   mean(trace[start:n])
 }
 
+# A detection is too early if the snapshots just after it still sit below
+# equilibrium. A short window, because a short transient vanishes into the mean
+# of the whole remaining trace; the noise term allows for the window's scatter.
+nAfter <- 10L
+AfterDetection <- function(trace, iter_detected) {
+  eqSd <- sd(trace[(as.integer(0.75 * length(trace)) + 1L):length(trace)])
+  snap <- iter_detected / 500L
+  post <- if (snap < length(trace)) {
+    trace[seq(snap + 1L, min(snap + nAfter, length(trace)))]
+  } else {
+    trace[length(trace)]
+  }
+  post_mean <- mean(post)
+  deficit <- ground_truth_mean(trace) - post_mean
+  limit <- max(2, 3 * eqSd / sqrt(nAfter))
+  list(post_mean = post_mean,
+       classification = if (deficit > limit) "too_early" else "on_time")
+}
+
 # --- Grid search ---
 
 windowSizes    <- c(3L, 5L, 7L, 10L, 12L, 15L, 20L)
@@ -85,19 +104,9 @@ for (res in results) {
         classification <- "never"
         post_mean <- NA_real_
       } else {
-        # Mean logP from detection point to end of trace
-        snap_idx <- iter_detected / 500L
-        if (snap_idx < length(trace)) {
-          post_mean <- mean(trace[(snap_idx + 1L):length(trace)])
-        } else {
-          post_mean <- trace[length(trace)]
-        }
-        deficit <- eq_mean - post_mean
-        if (deficit > 2) {
-          classification <- "too_early"
-        } else {
-          classification <- "on_time"
-        }
+        after <- AfterDetection(trace, iter_detected)
+        post_mean <- after$post_mean
+        classification <- after$classification
       }
 
       # Also compute the adaptive formula result
@@ -141,7 +150,6 @@ adaptive_rows <- list()
 for (res in results) {
   trace <- res$warmup_trace
   if (is.null(trace) || length(trace) == 0L) next
-  eq_mean <- ground_truth_mean(trace)
   ws <- max(5L, min(20L, res$nEdge %/% 10L))
 
   for (ns in nStableOptions) {
@@ -149,14 +157,7 @@ for (res in results) {
     if (is.na(iter_detected)) {
       classification <- "never"
     } else {
-      snap_idx <- iter_detected / 500L
-      post_mean <- if (snap_idx < length(trace)) {
-        mean(trace[(snap_idx + 1L):length(trace)])
-      } else {
-        trace[length(trace)]
-      }
-      deficit <- eq_mean - post_mean
-      classification <- if (deficit > 2) "too_early" else "on_time"
+      classification <- AfterDetection(trace, iter_detected)$classification
     }
     adaptive_rows[[length(adaptive_rows) + 1L]] <- data.frame(
       dataset        = res$dataset,

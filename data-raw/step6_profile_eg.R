@@ -14,7 +14,7 @@ suppressPackageStartupMessages({
 
 set.seed(2026)
 
-DATA_ROOT <- "C:/Users/pjjg18/GitHub/mkprime/tree-inference"
+DATA_ROOT <- file.path(Sys.getenv("MKPRIME_DIR", "../mkprime"), "tree-inference")
 tree_idx  <- 1L
 rep_idx   <- 1L
 

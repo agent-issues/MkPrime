@@ -287,11 +287,11 @@ if (.cur_job != .prev_job) {
 
 # Every result carries the file index of each variable character, so a
 # consumer joins on char_idx rather than position, and the build it came from.
-.SaveResult <- function(partial) {
+.SaveResult <- function(partial, prior = .PIN) {
   partial$char_idx  <- var_char_idx
   partial$build_sha <- .BUILD_SHA
   partial$script_sha <- .scriptSha
-  partial$tree_length_prior <- .PIN
+  partial$tree_length_prior <- prior
   saveRDS(partial, file.path(out_dir, sprintf("%s_%s.rds", arm, tag)))
 }
 
@@ -501,11 +501,12 @@ if (arm == "mk") {
 } else if (arm == "mkp") {
   mkd_mkp <- MkPrimeData(pd)
 
+  # The same model as "mkp_eg", named so that it does not follow the default.
   res <- .run_arm(function() {
     RunMkPrime(
       mkd_mkp,
       start_tree,
-      model = .PinnedModel(),
+      model = .PinnedModel(kPrimePrior = "empirical_geometric"),
       mcmc  = make_mcmc("mkp")
     )
   }, "mkp")
@@ -874,12 +875,13 @@ if (arm == "mk") {
   kObs_for_mk <- setNames(as.integer(kobs_raw[var_orig]),
                            as.character(var_orig))
 
+  shrinkPrior <- list(treeLengthShape = 20, treeLengthRate = 20 / 0.7)
+
   res <- .run_arm(function() {
     RunMkPrime(
       pd, start_tree,
       knownStates = kObs_for_mk,
-      model = .PinnedModel(treeLengthShape = 20,
-                           treeLengthRate  = 20 / 0.7),
+      model = do.call(.PinnedModel, shrinkPrior),
       mcmc  = make_mcmc("mk_tlshrink", thin_iters = 500L)
     )
   }, "mk_tlshrink")
@@ -889,7 +891,7 @@ if (arm == "mk") {
 
   partial <- list(trees = res$trees, stop_reason = res$stop_reason,
                   acceptance = res$acceptance)
-  .SaveResult(partial)
+  .SaveResult(partial, shrinkPrior)
 }
 
 cat("  Done.\n")

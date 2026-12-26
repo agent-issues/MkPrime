@@ -83,7 +83,8 @@ log_prior_emp_geom <- function(K, kObs, emp, a, b) {
 data(empiricalNObs, package = "MkPrime")
 emp <- empiricalNObs
 
-sim_dir <- file.path("C:/Users/pjjg18/GitHub/mkprime/tree-inference/tree_01/rep_01/sim")
+treeDir <- file.path(Sys.getenv("MKPRIME_DIR", "../mkprime"), "tree-inference/tree_01")
+sim_dir <- file.path(treeDir, "rep_01/sim")
 fs <- list.files(sim_dir, pattern = "[.]nex$", full.names = TRUE)
 cat("Reading", length(fs), "nexus files...\n")
 # Each ReadAsPhyDat returns a 1-column phyDat; convert via PhyDatToMatrix
@@ -99,7 +100,7 @@ mkd <- MkPrimeData(pd)
 cat("MkPrimeData: nTip =", mkd$nTip, " nChar =", mkd$nChar, "\n")
 cat("kObs distribution:\n"); print(table(mkd$kObs))
 
-tr <- read.tree("C:/Users/pjjg18/GitHub/mkprime/tree-inference/tree_01/tree.nwk")
+tr <- read.tree(file.path(treeDir, "tree.nwk"))
 tr$edge.length <- pmax(tr$edge.length, 1e-8)
 cat("Tree: ", Ntip(tr), " tips, total length =",
     format(sum(tr$edge.length), digits = 3), "\n")

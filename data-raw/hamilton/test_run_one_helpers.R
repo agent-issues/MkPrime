@@ -402,4 +402,38 @@ res <- suppressWarnings(system2(
 ok("run_one.R top level reaches the pin without error",
    is.null(attr(res, "status")) && any(grepl("^PIN expSteps=", res)))
 
+## ---- what each arm fits, against what it records -----------------------------
+## Runs the script's own arm dispatch with the sampler stubbed out. The stand-in
+## MkPrimeModel() has another default k' prior, as a later release might.
+dispatch <- Filter(function(e) is.call(e) && identical(e[[1L]], as.name("if")) &&
+                     identical(e[[2L]], quote(arm == "mk")), src)[[1L]]
+RunArm <- function(arm) {
+  env$arm <- arm
+  env$MkPrimeModel <- function(..., kPrimePrior = "geometric") {
+    MkPrime::MkPrimeModel(..., kPrimePrior = kPrimePrior)
+  }
+  env$RunMkPrime <- function(..., model, mcmc) {
+    env$fitted <- model
+    list(trees = list(), stop_reason = "stub")
+  }
+  env$.run_arm <- function(call_fn, label) call_fn()
+  env$make_mcmc <- function(...) NULL
+  env$.UPostMeans <- function(...) list()
+  invisible(capture.output(eval(dispatch, env)))
+  readRDS(file.path(env$out_dir, sprintf("%s_t01_r01.rds", arm)))
+}
+env$pd <- pd
+env$start_tree <- tree
+env$combined_mat <- mat
+env$var_char_idx <- c(1:4, 6:11)
+for (arm in c("mk", "mk_tlshrink")) {
+  prior <- RunArm(arm)$tree_length_prior
+  ok(sprintf("%s records the tree-length prior it fits", arm),
+     prior$treeLengthShape == env$fitted$treeLengthShape &&
+       isTRUE(all.equal(prior$treeLengthRate, env$fitted$treeLengthRate)))
+}
+invisible(RunArm("mkp"))
+ok("mkp names its k' prior rather than following the default",
+   env$fitted$kPrimePrior == "empirical_geometric")
+
 cat("\nALL CHECKS PASSED\n")

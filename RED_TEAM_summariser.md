@@ -54,7 +54,7 @@ If the paradox is taken at face value, switch the headline statistic to
 | TIPLABEL-1    | NOTE     | OK          | Tip labels are identical across arms for a given task (same NJ start tree)                 |
 | CIDCALL-1     | NOTE     | OK          | `ClusteringInfoDistance(..., normalize=TRUE)` called identically across arms               |
 | PARSER-1      | NOTE     | OK          | `count.fields(sep="\n")` + `readLines` correctly counts and reads tree lines               |
-| KP-COL-1      | NOTE     | OK          | kPrime_ column alignment fix from commit c112167 is in place                               |
+| KP-COL-1      | NOTE     | SUPERSEDED  | kPrime_ column alignment fix from commit c112167 is in place                               |
 
 Detailed entries below.
 
@@ -264,6 +264,9 @@ cid_eight_prior.R) — running those alongside the means would settle it.
   `tree;␣\n` with a trailing space-newline; `read.tree(text=…)` parses
   this correctly. `count.fields(sep="\n", quote="")` returns one entry
   per line.
+- **KP-COL-1 superseded by EG-003 (#54)** — the entry below missed that the
+  columns were in lexical file order while `ground_truth.csv` is numeric.
+  Pair on `char_idx`, never position.
 - **KP-COL-1 (OK)** — kPrime_ column grep at L89 is correct; commit
   `c112167` ("Hamilton mkp study: mk_kp2/mk_k9 arms, fixed kp alignment
   in summariser") fixed a previous alignment bug.

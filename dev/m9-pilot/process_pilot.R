@@ -29,11 +29,17 @@ outgroups <- list(
 outgroup <- outgroups[[pid]]
 stopifnot(!is.null(outgroup))
 
-# Trees are named by position, in `outgroups` order; the outgroup check below
-# catches a reordered file.
+# Trees are named by position, in `outgroups` order. Two share an outgroup, so
+# a reordered file is caught by their leaf counts, which all differ.
+wcTips <- c("07200" = 19L, "07201" = 86L, "07202" = 26L, "07203" = 38L,
+            "07204" = 32L, "07205" = 51L, "07206" = 18L)
 wcTreesRaw <- unclass(ape::read.tree(
   "../neotrans/inst/wct/wellCorroboratedTrees.nwk"))
-stopifnot(length(wcTreesRaw) == length(outgroups))
+stopifnot(
+  "WCT leaf counts differ; trees changed or out of order?" =
+    identical(unname(lengths(lapply(wcTreesRaw, `[[`, "tip.label"))),
+              unname(wcTips[names(outgroups)]))
+)
 wcTrees <- setNames(wcTreesRaw, names(outgroups))
 wcTree <- wcTrees[[pid]]
 stopifnot("outgroup missing from the WCT; trees out of order?" =

@@ -47,19 +47,19 @@ build_cmd <- c(
   "set -e",
   "rm -rf /tmp/mkp_eg_sample && mkdir -p /tmp/mkp_eg_sample"
 )
+# A missing or empty log or checkpoint is skipped. `grep` exits 1 when nothing
+# survives it, which would end the `&&` chain.
 for (sd in SAMPLE_DIRS) {
+  from <- sprintf("%s/%s", REMOTE, sd)
+  to   <- sprintf("/tmp/mkp_eg_sample/%s", sd)
+  logs <- sprintf("mkp_eg_run_%d.log", 1:2)
   build_cmd <- c(build_cmd,
-    sprintf("mkdir -p /tmp/mkp_eg_sample/%s", sd),
-    sprintf("cp %s/%s/mkp_eg_checkpoint.rds /tmp/mkp_eg_sample/%s/ 2>/dev/null || true",
-            REMOTE, sd, sd),
-    sprintf("head -1 %s/%s/mkp_eg_run_1.log > /tmp/mkp_eg_sample/%s/mkp_eg_run_1.log",
-            REMOTE, sd, sd),
-    sprintf("tail -n %d %s/%s/mkp_eg_run_1.log | grep -v '^#' >> /tmp/mkp_eg_sample/%s/mkp_eg_run_1.log",
-            TAIL_LINES, REMOTE, sd, sd),
-    sprintf("head -1 %s/%s/mkp_eg_run_2.log > /tmp/mkp_eg_sample/%s/mkp_eg_run_2.log 2>/dev/null || true",
-            REMOTE, sd, sd),
-    sprintf("tail -n %d %s/%s/mkp_eg_run_2.log 2>/dev/null | grep -v '^#' >> /tmp/mkp_eg_sample/%s/mkp_eg_run_2.log",
-            TAIL_LINES, REMOTE, sd, sd)
+    sprintf("mkdir -p %s", to),
+    sprintf("if [ -f %1$s/%3$s ]; then cp %1$s/%3$s %2$s/; fi",
+            from, to, "mkp_eg_checkpoint.rds"),
+    sprintf(paste("if [ -s %1$s ]; then { head -1 %1$s;",
+                  "tail -n %3$d %1$s | grep -v '^#' || true; } > %2$s; fi"),
+            file.path(from, logs), file.path(to, logs), TAIL_LINES)
   )
 }
 build_cmd <- c(build_cmd,
