@@ -88,7 +88,7 @@
 #' @param checkpointFile Path to write checkpoint RDS files. `NULL`
 #'   (default) auto-derives from `logFile` when set
 #'   (e.g. `"run.log"` -> `"run.ckp"`). Set to `FALSE` to
-#'   disable checkpointing. Checkpoints are saved at each
+#'   disable checkpointing; the run cannot then be resumed. Checkpoints are saved at each
 #'   convergence check interval and on cancel.
 #'   Without a `logFile`, samples stream to a log beside the checkpoint
 #'   (`"run.ckp"` -> `"run_mkp_run.log"`), which a resume extends; samples

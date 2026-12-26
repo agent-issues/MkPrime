@@ -67,7 +67,11 @@
       ))
     }
   }
-  .RefuseSharedFiles(files, checkpointFile, treeFile, nRuns)
+  .RefuseSharedFiles(list(
+    log = files$log,
+    ckp = if (is.null(checkpointFile)) files$ckp,
+    tree = if (is.null(treeFile)) files$tree
+  ), nRuns)
   # Return:
   files
 }
@@ -75,22 +79,23 @@
 
 # Stop if the checkpoints beside a job's files show that any is another job's:
 # `rep.log` with two runs writes the `rep_1.log` of a job so named, and
-# earlier versions gave `beta0.5` the checkpoint of `beta0.log`.
-.RefuseSharedFiles <- function(files, checkpointFile, treeFile, nRuns) {
+# earlier versions gave `beta0.5` the checkpoint of `beta0.log`. `files` holds
+# the job's `log`, and its `ckp` and `tree` where they are to be checked.
+.RefuseSharedFiles <- function(files, nRuns) {
   logs <- .LogFilePaths(files$log, nRuns)
-  writes <- .FileKey(c(
-    logs,
-    if (is.null(checkpointFile) || identical(checkpointFile, FALSE)) {
-      c(files$ckp, .CkpFilePaths(files$ckp, nRuns))
-    },
-    if (is.null(treeFile)) .TreeFilePaths(files$tree, nRuns)
-  ))
+  runCkps <- if (nRuns > 1L) .CkpFilePaths(files$ckp, nRuns)
+  ckps <- as.character(c(files$ckp, runCkps))
+  writes <- .FileKey(c(logs, .TreeFilePaths(files$tree, nRuns)))
   bases <- .LogBase(c(files$log, logs))
-  for (f in unique(paste0(c(bases, sub("_\\d+$", "", bases)), ".ckp"))) {
+  beside <- c(paste0(c(bases, sub("_\\d+$", "", bases)), ".ckp"), runCkps)
+  for (f in unique(beside)) {
     if (.CkpLog(f) %in% c(NA, .FileKey(files$log))) next
     ckp <- .ReadCkp(f)
-    taken <- c(f, ckp$logFilePaths, ckp$treeFilePaths)
-    taken <- unique(taken[.FileKey(taken) %in% writes])
+    # A run of whatever job last used the checkpoint this one is to replace.
+    if (f %in% runCkps && .IsRunCkp(ckp, files$ckp)) next
+    taken <- c(ckp$logFilePaths, ckp$treeFilePaths)
+    taken <- unique(c(if (any(.SamePath(f, ckps))) f,
+                      taken[.FileKey(taken) %in% writes]))
     if (length(taken)) {
       cli::cli_abort(c(
         "{.arg logFile} {.file {files$log}} would overwrite another job's \\
@@ -102,6 +107,138 @@
       ))
     }
   }
+}
+
+
+# Whether a checkpoint is that of one run of the job whose own is `master`,
+# rather than of another job, or a copy of the job's own.
+.IsRunCkp <- function(ckp, master) {
+  recorded <- ckp$mcmc$checkpointFile
+  !is.null(ckp) && length(ckp$runs) < 2L && !isTRUE(ckp$mcmc$nRuns == 1L) &&
+    (is.null(recorded) || .FileKey(recorded) == .FileKey(master))
+}
+
+
+# Stop if the checkpoints that parallel runs are to write would replace any
+# that is not a run's.
+.RefuseTakenRunCkps <- function(mcmc) {
+  if (mcmc$nRuns < 2L || !isTRUE(mcmc$nCore > 1L)) return(invisible())
+  files <- .CkpFilePaths(mcmc$checkpointFile, mcmc$nRuns)
+  taken <- vapply(files, function(f) {
+    ckp <- .ReadCkp(f)
+    !is.null(ckp) && !.IsRunCkp(ckp, mcmc$checkpointFile)
+  }, logical(1))
+  if (any(taken)) {
+    cli::cli_abort(c(
+      "This job's runs would overwrite {.file {files[taken]}}.",
+      "x" = "{cli::qty(sum(taken))}{?It is/They are} not from a run of the \
+             job that checkpoints to {.file {mcmc$checkpointFile}}.",
+      "i" = "Move {cli::qty(sum(taken))}{?it/them} elsewhere, or set \
+             {.code nCore = 1}."
+    ))
+  }
+}
+
+
+# The files that exist beside `file` under the names of numbered runs.
+.NumberedFiles <- function(file) {
+  if (is.null(file)) return(character(0))
+  ext <- tools::file_ext(file)
+  base <- gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1",
+               tools::file_path_sans_ext(basename(file)))
+  found <- list.files(
+    dirname(file),
+    paste0("^", base, "_\\d+", if (nzchar(ext)) paste0("\\.", ext), "$")
+  )
+  run <- as.numeric(sub(".*_(\\d+)(\\.[^.]*)?$", "\\1", found))
+  # Return:
+  file.path(rep(dirname(file), length(found)), found[order(run)])
+}
+
+
+# Whether a log or tree file holds more than the header a job starts it with.
+.HoldsResults <- function(file) {
+  if (!.IsFile(file)) return(FALSE)
+  lines <- trimws(readLines(file, n = 1000L, warn = FALSE), "right")
+  any(nzchar(lines) & !startsWith(lines, "#") & !startsWith(lines, "Sample\t"))
+}
+
+
+# The checkpoint that goes with a job's log, whether or not this job is to
+# write one.
+.JobCkp <- function(mcmc) {
+  mcmc$checkpointFile %||% paste0(.LogBase(mcmc$logFile), ".ckp")
+}
+
+
+# Stop if a job that is to start afresh would write over earlier results.
+.RefuseOldResults <- function(mcmc, files) {
+  kept <- files[vapply(files, .HoldsResults, logical(1))]
+  ckpFile <- .JobCkp(mcmc)
+  resumable <- .IsFile(ckpFile) &&
+    (!is.null(mcmc$checkpointFile) ||
+       .CkpLog(ckpFile) %in% .FileKey(mcmc$logFile))
+  kept <- c(kept, if (resumable) ckpFile)
+  if (length(kept)) {
+    cli::cli_abort(c(
+      "Starting this job would overwrite the results in {.file {kept}}.",
+      "i" = if (resumable || length(.NumberedFiles(ckpFile))) {
+        "To continue that job, use {.code ResumeMkPrime(\"{ckpFile}\")}."
+      },
+      "i" = "To keep {cli::qty(length(kept))}{?it/them}, give this job other \\
+             file names. To replace {cli::qty(length(kept))}{?it/them}, set \\
+             {.code overwrite = TRUE}."
+    ))
+  }
+}
+
+
+# Clear away what is left of the job that this one replaces: its extra runs'
+# files, and the checkpoints that could otherwise be merged into this job's.
+# Only files that its checkpoint shows to be its own are deleted: any other
+# under such a name may be the work of another job.
+.DiscardOldJob <- function(mcmc, writes, locks) {
+  ckpFile <- .JobCkp(mcmc)
+  old <- .ReadCkp(ckpFile)
+  startDir <- .RunDirectory(old$mcmc$checkpointFile, ckpFile)
+  Among <- function(files, set) {
+    set <- .ForwardSlashes(.AbsolutePath(as.character(set), startDir))
+    vapply(files, function(f) any(.SamePath(f, set)), logical(1))
+  }
+  keepsCkp <- !is.null(mcmc$checkpointFile)
+  if (!keepsCkp && !Among(mcmc$logFile, old$mcmc$logFile)) old <- NULL
+  .ClearObeyedCancelFile(mcmc$cancelFile, old$runs)
+
+  if (keepsCkp || !is.null(old)) {
+    oldNRuns <- old$mcmc$nRuns %||% 0L
+    runCkps <- .CkpFilePaths(ckpFile, max(2L, mcmc$nRuns, oldNRuns))
+    own <- vapply(seq_along(runCkps), function(i) {
+      ckp <- .ReadCkp(runCkps[i])
+      if (is.null(ckp$mcmc$checkpointFile)) {
+        i <= oldNRuns
+      } else {
+        .IsRunCkp(ckp, ckpFile)
+      }
+    }, logical(1))
+    unlink(c(if (!keepsCkp) ckpFile, runCkps[own],
+             paste0(c(ckpFile, runCkps[own]), ".tmp")))
+  }
+
+  logs <- c(mcmc$logFile, .NumberedFiles(mcmc$logFile))
+  extra <- c(logs, mcmc$treeFile, .NumberedFiles(mcmc$treeFile))
+  extra <- extra[.IsFile(extra) & !Among(extra, writes)]
+  if (!length(extra)) return(invisible())
+  itsLog <- vapply(paste0(.LogBase(extra), ".ckp"), .CkpLog, character(1))
+  own <- itsLog %in% c(NA, .FileKey(mcmc$logFile)) &
+    Among(extra, c(old$logFilePaths, old$treeFilePaths))
+  .Lock(extra[own & extra %in% logs], locks)
+  unlink(extra[own])
+  if (any(!own)) {
+    .AlertInfo("Left {.file {extra[!own]}} in place: no checkpoint shows that \\
+                {cli::qty(sum(!own))}{?it belongs/they belong} to the job \\
+                being replaced.")
+  }
+  invisible()
 }
 
 
@@ -661,7 +798,8 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
   }
   runTrees <- lapply(seq_len(nFiles), function(i) {
     run <- if (length(ckp$runs) >= i) ckp$runs[[i]]
-    treeFile <- if (length(ckp$treeFilePaths) >= i) ckp$treeFilePaths[[i]]
+    treeFiles <- ckp$treeFilePaths %||% rec$treeFiles
+    treeFile <- if (length(treeFiles) >= i) treeFiles[[i]]
     trees <- if (is.null(run$tree_samples) && !is.null(treeFile)) {
       .ReadTreeFile(treeFile, rownames(rec$data$matrix))
     } else {

@@ -80,3 +80,4 @@ NULL
 .mkp_env <- new.env(parent = emptyenv())
 .mkp_env$recovery <- NULL        # NULL or list(logFiles, paramNames, ...)
 .mkp_env$active_temp_logs <- NULL # paths of temp logs from current run
+.mkp_env$locks <- character(0)    # locks this session holds: see locks.R

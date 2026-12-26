@@ -30,7 +30,8 @@
 #'   `mcmc$checkpointFile` points to an existing file, the run is
 #'   automatically resumed from that checkpoint, with any `mcmc` or `...`
 #'   options passed on to [ResumeMkPrime()].
-#'   Set to `TRUE` to discard the existing checkpoint and start fresh.
+#'   Without a checkpoint, a log or tree file that already holds results is
+#'   an error. Set to `TRUE` to discard the existing job and start fresh.
 #' @param partition Optional integer vector of length `mkd$nChar` (after
 #'   invariant-character drop, but before `coding = "informative"` drops
 #'   uninformative characters) assigning each character to a user class.
@@ -124,6 +125,15 @@
 #' For long runs, set `checkpointFile` so the job can be resumed if it
 #' times out, and set `logFile` to a path on the local node's filesystem.
 #'
+#' @section Locks:
+#'
+#' While a job runs, a folder such as `run.log.lock` beside each named log and
+#' checkpoint keeps other processes from writing to it. One left by a process
+#' that was killed is replaced, with a message, by the next call on the same
+#' computer. Another computer cannot tell whether that process has ended, so a
+#' cluster job requeued on another node stops with an error that names the
+#' folders to delete.
+#'
 #' @seealso Summarise and diagnose with [ConvergenceDiagnostics()], [AutoBurnin()],
 #'   [SetBurnin()] and [TreeESS()]; read streamed logs with [ReadMkLog()] and
 #'   [MkPrimeRecover()]; plot with [MkpTracePlot()]; estimate marginal
@@ -163,6 +173,13 @@ RunMkPrime <- function(data, tree = NULL,
     requested <- mcmc[mcmcArgs[pmatch(names(dots), mcmcArgs)]]
   }
 
+  # A saved `mcmc`, or one made in another directory, was not checked against
+  # the files that are there now.
+  if (!is.null(mcmc$logFile)) {
+    .RefuseSharedFiles(list(log = mcmc$logFile, ckp = mcmc$checkpointFile,
+                            tree = mcmc$treeFile), mcmc$nRuns)
+  }
+
   # --- Auto-resume from checkpoint ---
   cpFile <- mcmc$checkpointFile
   if (!overwrite && !is.null(cpFile) && file.exists(cpFile)) {
@@ -178,18 +195,6 @@ RunMkPrime <- function(data, tree = NULL,
       model = model,
       mcmc = requested
     ))
-  }
-
-  # A discarded run's per-run checkpoints would otherwise be merged into this
-  # run's state if it is interrupted before its own workers replace them.
-  oldNRuns <- 1L
-  if (overwrite && !is.null(cpFile)) {
-    oldCkp <- tryCatch(as.list(readRDS(cpFile)), error = function(e) NULL)
-    .ClearObeyedCancelFile(mcmc$cancelFile, oldCkp$runs)
-    oldNRuns <- oldCkp$mcmc$nRuns %||% 1L
-    perRun <- .CkpFilePaths(cpFile, max(mcmc$nRuns, oldNRuns))
-    unlink(paste0(cpFile, ".tmp"))
-    if (length(perRun) > 1L) unlink(c(perRun, paste0(perRun, ".tmp")))
   }
 
   # Discard any temp logs from a previously interrupted run that the
@@ -362,8 +367,10 @@ RunMkPrime <- function(data, tree = NULL,
       .CkpLogFile(userCkpFile)
     }
   }
-  # Always checkpoint -- derive from log path if not already set
-  if (is.null(mcmc$checkpointFile)) {
+  # A run whose log is temporary checkpoints beside it, so that it can be
+  # resumed within the session. With a named log, `NULL` means the user asked
+  # for no checkpoint.
+  if (isTempCkp) {
     mcmc$checkpointFile <- sub("\\.[^.]+$", ".ckp", mcmc$logFile)
   }
   # The checkpoint records these, and a resume may run from another directory.
@@ -373,7 +380,34 @@ RunMkPrime <- function(data, tree = NULL,
   isStreaming     <- TRUE
   convWindowSize  <- .ComputeConvWindowSize(mcmc)
   .WarnUnreachableCriteria(mcmc)
+
+  # Per-run tree files (mirrors per-run log convention).  Each run writes
+  # to its own newick stream so cross-run convergence diagnostics can be
+  # computed on tree-derived statistics without interleaving.
+  treeFilePaths <- .TreeFilePaths(mcmc$treeFile, nRuns)
+  writes <- c(.LogFilePaths(mcmc$logFile, nRuns), treeFilePaths)
+
+  # Until the locks are held, another process may be changing these files, so
+  # what they hold is judged only then.
+  locks <- .NewLocks()
+  on.exit(.Unlock(locks), add = TRUE)
+  .Lock(
+    if (isTempCkp) {
+      treeFilePaths
+    } else {
+      .FilesToLock(mcmc, .LogFilePaths(mcmc$logFile, nRuns), treeFilePaths)
+    },
+    locks
+  )
+  .RefuseTakenRunCkps(mcmc)
+  if (overwrite) {
+    .DiscardOldJob(mcmc, writes, locks)
+  } else {
+    .RefuseOldResults(mcmc, writes)
+  }
+
   logFilePaths    <- .OpenLogFiles(mcmc$logFile, paramNames, nRuns)
+  for (p in treeFilePaths) writeLines(character(0), p)
 
   # Register temp files so cleanup can find them (crash, new run, etc.).
   # Logs beside a user-supplied checkpoint go only once the run completes: the
@@ -389,22 +423,6 @@ RunMkPrime <- function(data, tree = NULL,
     on.exit(.CleanupTempLogs(tempFiles), add = TRUE)
   }
 
-  # Per-run tree files (mirrors per-run log convention).  Each run writes
-  # to its own newick stream so cross-run convergence diagnostics can be
-  # computed on tree-derived statistics without interleaving.
-  treeFile      <- mcmc$treeFile
-  treeFilePaths <- .TreeFilePaths(treeFile, nRuns)
-  if (!is.null(treeFilePaths)) {
-    for (p in treeFilePaths) writeLines(character(0), p)
-  }
-  # Recovery reads `base_N` files in preference to `base`, so a discarded
-  # job's extra runs would be read as this job's.
-  staleRuns <- max(oldNRuns, length(.DiscoverLogFiles(mcmc$logFile)))
-  if (overwrite && staleRuns > 1L) {
-    unlink(setdiff(.LogFilePaths(mcmc$logFile, staleRuns), logFilePaths))
-    unlink(setdiff(.TreeFilePaths(treeFile, staleRuns), treeFilePaths))
-  }
-
   # Index of br_1 in the stored layout; .RunMkPrimeSingleRun() maps it onto
   # the raw C++ row. The layout itself lives in .ParamNames().
   brColStart      <- .BrColStart(paramNames)
@@ -418,8 +436,11 @@ RunMkPrime <- function(data, tree = NULL,
   # If interrupted, on.exit cleanup is cancelled and we return early
   if (identical(execResult, "interrupted")) {
     # Cancel the temp-log cleanup -- the logs must survive for recovery --
-    # but keep restoring the verbosity option.
-    on.exit(options(oldOpts), add = FALSE)
+    # but keep restoring the verbosity option and releasing the locks.
+    on.exit({
+      options(oldOpts)
+      .Unlock(locks)
+    }, add = FALSE)
     return(invisible(NULL))
   }
 
@@ -449,8 +470,15 @@ RunMkPrime <- function(data, tree = NULL,
 
 
 # The log a run writes beside a checkpoint when the user names no log.
-.CkpLogFile <- function(checkpointFile) {
-  paste0(tools::file_path_sans_ext(checkpointFile), "_mkp_run.log")
+# Were any extension dropped, checkpoints "beta0.5" and "beta0.7" would share
+# one, as they did in earlier versions (`old`).
+.CkpLogFile <- function(checkpointFile, old = FALSE) {
+  base <- if (old) {
+    tools::file_path_sans_ext(checkpointFile)
+  } else {
+    sub("[.](ckp|rds)$", "", checkpointFile, ignore.case = TRUE)
+  }
+  paste0(base, "_mkp_run.log")
 }
 
 
@@ -686,6 +714,7 @@ RunMkPrime <- function(data, tree = NULL,
     # Store recovery metadata so MkPrimeRecover() can reconstruct results.
     .mkp_env$recovery <- list(
       logFiles   = logFilePaths,
+      treeFiles  = treeFilePaths,
       paramNames = paramNames,
       model      = model,
       data       = mkd,
@@ -723,7 +752,7 @@ RunMkPrime <- function(data, tree = NULL,
                to {.file {mcmc$checkpointFile}}.",
         "i" = resumeHint
       ))
-    } else if (isParallel) {
+    } else if (isParallel && !is.null(mcmc$checkpointFile)) {
       cli::cli_warn(c(
         "Parallel run interrupted. {nSaved} sample{?s} saved to log file{?s}.",
         "!" = "No per-run checkpoint was found on disk -- workers were \\
@@ -741,7 +770,7 @@ RunMkPrime <- function(data, tree = NULL,
       ))
     } else {
       cli::cli_warn(c(
-        "Run interrupted. {nSaved} sample{?s} saved to temporary log file{?s}.",
+        "Run interrupted. {nSaved} sample{?s} saved to log file{?s}.",
         "i" = "Retrieve partial results: {.code posterior <- MkPrimeRecover()}"
       ))
     }
@@ -2402,7 +2431,7 @@ RunMkPrime <- function(data, tree = NULL,
       (batchEnd %/% mcmc$checkEvery) > ((batchStart - 1L) %/% mcmc$checkEvery)
 
     if (doCheck) {
-      if (!is.null(checkpointFile) && isStreaming && r$flush_idx > 0L) {
+      if (isStreaming && r$flush_idx > 0L) {
         .FlushBuffer(r$flush_buf, r$flush_idx, r$flush_iter, logFilePath)
         r$flush_idx <- 0L
         r$flushed   <- FALSE
@@ -3002,6 +3031,9 @@ RunMkPrime <- function(data, tree = NULL,
       (runs[[run]]$n_launches %||% as.integer(!is.null(runs[[run]]$actual_iter)))
     unlink(cancelFiles[run])
     procs[[run]] <<- launchOne(run)
+    .AddLockWorkers(unlist(lapply(procs, function(p) {
+      if (!is.null(p) && p$is_alive()) p$get_pid()
+    })))
     queued[run] <<- FALSE
     returned[run] <<- FALSE
     launchTimes[run] <<- as.numeric(Sys.time())
@@ -4698,6 +4730,10 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     sampleCk$mcmc$nRuns %||% length(found)
   }
 
+  locks <- .NewLocks()
+  on.exit(.Unlock(locks), add = TRUE)
+  .Lock(checkpointFile, locks)
+
   if (inferredNRuns > 1L) {
     .SynthesiseMasterFromPerRun(checkpointFile, inferredNRuns)
   }
@@ -4797,6 +4833,9 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     # v3+ stores treeFilePaths explicitly; v2 must derive it on the fly.
     treeFilePaths  <- .AbsolutePath(checkpoint$treeFilePaths, runDir) %||%
                       .TreeFilePaths(mcmc$treeFile, nRuns)
+    # The place of a temporary log that is lost may be gone too.
+    toLock <- .FilesToLock(mcmc, logFilePaths, treeFilePaths)
+    .Lock(toLock[file.exists(toLock)], locks)
 
     # Check whether log files exist.  If they were temp files (deleted on
     # clean exit), recreate them so the chain can resume from checkpoint
@@ -4856,7 +4895,8 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     # As in RunMkPrime(), samples from a log the user did not name are
     # returned in memory.
     ownLog <- logsRecreated ||
-      identical(mcmc$logFile, .CkpLogFile(mcmc$checkpointFile))
+      identical(mcmc$logFile, .CkpLogFile(mcmc$checkpointFile)) ||
+      identical(mcmc$logFile, .CkpLogFile(mcmc$checkpointFile, old = TRUE))
     convWindowSize <- .ComputeConvWindowSize(mcmc)
   } else {
     nEdge      <- sum(grepl("^br_", colnames(runs[[1]]$samples)))
@@ -5164,6 +5204,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     if (!is.null(logFilePaths)) {
       .mkp_env$recovery <- list(
         logFiles   = logFilePaths,
+        treeFiles  = treeFilePaths,
         paramNames = paramNames,
         model      = model,
         data       = mkd,

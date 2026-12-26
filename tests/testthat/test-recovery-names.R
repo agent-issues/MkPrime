@@ -85,9 +85,9 @@ test_that("a job does not take over an old job's files (#653)", {
   new <- file.path(dir, c("beta0", "beta0.log"))
   for (log in new) {
     expect_error(MkPrimeMCMC(logFile = log), "beta0\\.5")
-    # RunMkPrime() names a checkpoint of its own.
-    expect_error(MkPrimeMCMC(logFile = log, checkpointFile = FALSE,
-                             treeFile = FALSE), "beta0\\.ckp")
+    # Without a checkpoint or trees, nothing is shared.
+    expect_no_error(MkPrimeMCMC(logFile = log, checkpointFile = FALSE,
+                                treeFile = FALSE))
     expect_error(MkPrimeMCMC(logFile = log, checkpointFile = "my.ckp",
                              nRuns = 1L), "beta0_trees\\.nwk")
     expect_no_error(MkPrimeMCMC(logFile = log, checkpointFile = "my.ckp",
