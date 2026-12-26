@@ -70,7 +70,7 @@ module load r/4.5.1 && module load gcc/14.2 || true
 R_LIBS_USER=/nobackup/${USER}/mkp-study/red-team/lib \
   Rscript -e 'devtools::load_all(".")'
 A1=$(sbatch --parsable --export=ALL,BATCH=1 dev/red-team/heavy-tests/submit-marginal-k-sbc.sh)
-sbatch --dependency=afterany:${A1} --export=ALL,BATCH=1 dev/red-team/heavy-tests/submit-marginal-k-agg.sh
+sbatch --dependency=afterany:${A1} --export=ALL,BATCH=1,MARGINAL_K_SBC_RUN_ID=${A1} dev/red-team/heavy-tests/submit-marginal-k-agg.sh
 ```
 
 `BATCH=1` (seedBase 20260528) writes to `sbc-results/`, `BATCH=2` (seedBase
@@ -78,12 +78,12 @@ sbatch --dependency=afterany:${A1} --export=ALL,BATCH=1 dev/red-team/heavy-tests
 `MARGINAL_K_SBC_SEEDBASE`, so concurrent batches never share a shard dir. The
 aggregate step mirrors each into `<dir>-hamilton/`.
 
-The aggregate step merges only the shards of the run it is told, so its
-`--export` must be `ALL,BATCH=1,MARGINAL_K_SBC_RUN_ID=${A1}`. Outputs of an
+The aggregate step merges only the shards of the run it is told. Outputs of an
 earlier run are renamed `*.superseded-*`, never deleted. To re-run dead shards,
-export the original `MARGINAL_K_SBC_RUN_ID` to them. A shard task stops if it
-cannot name its commit: a tree unpacked from `git archive` needs
-`MKP_BUILD_SHA` in the array's `--export` too. No committed script pools
+add the original `MARGINAL_K_SBC_RUN_ID` to their `--export` (do not leave it
+set in your shell). A shard task stops if it cannot name its commit: a tree
+unpacked from `git archive`, or with local edits, needs `MKP_BUILD_SHA` in the
+array's `--export`. No committed script pools
 the two batches for the marginal driver (see `MARGINAL-K-CACHE-002-resume.md`);
 `pool-sampled-batches.R` does so for the sampled driver.
 

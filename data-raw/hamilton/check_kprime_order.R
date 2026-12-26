@@ -94,6 +94,7 @@ cat(sprintf(
 ))
 # Exit status is what run_one.R's MKP_ACCEPT_UNSTAMPED_ORDER=1 relies on: only
 # a clean check licenses resuming a task whose order record has no birth stamp.
-if (any(out$n_bad_rows > 0L, na.rm = TRUE) || anyNA(out$n_bad_rows)) {
+if (any(out$n_bad_rows > 0L, na.rm = TRUE) || anyNA(out$n_bad_rows) ||
+      any(out$n_rows == 0L, na.rm = TRUE)) {
   quit(status = 1L)
 }

@@ -105,7 +105,10 @@ if (length(missing)) {
 }
 
 bad <- !per_arm$verdict %in% c("PASS", "EXEC_OK")
-overall <- if (length(missing) || length(silent) || !nrow(per_arm)) {
+# With no expected arms, a stale file may be all that shows a task died.
+unlisted <- !length(expected) && length(stale) > 0L
+overall <- if (length(missing) || length(silent) || unlisted ||
+                 !nrow(per_arm)) {
   "INCOMPLETE"
 } else if (any(bad)) {
   "FAIL"

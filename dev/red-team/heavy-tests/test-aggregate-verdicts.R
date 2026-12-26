@@ -127,6 +127,14 @@ ok("the arm whose task died this run is INCOMPLETE",
 ok("the stale file is named", grepl("STALE", r7$text) &&
      grepl(sprintf("verdict-%s.txt", ARMS[3L]), r7$text, fixed = TRUE))
 
+## ---- With no expected arms, a stale file still counts ------------------------
+d11 <- tempfile("sbc11"); dir.create(d11)
+WriteArmVerdict(d11, ARMS[1L], "PASS")
+WriteArmVerdict(d11, ARMS[2L], "PASS", runId = "17220000")
+r11 <- Run(d11)
+ok("... and leaves the run INCOMPLETE",
+   r11$status != 0L && grepl("overall: INCOMPLETE", r11$text))
+
 ## ---- A verdict with no run id at all is stale too ----------------------------
 d8 <- tempfile("sbc8"); dir.create(d8)
 for (a in ARMS) WriteArmVerdict(d8, a, "PASS")

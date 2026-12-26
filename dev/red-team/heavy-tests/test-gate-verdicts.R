@@ -71,6 +71,35 @@ Read <- function(...) {
   if (file.exists(path)) readLines(path) else "<absent>"
 }
 
+## ---- #623: what names the commit --------------------------------------------
+if (file.exists(file.path(HT, "run-stamp.R"))) {
+  source(file.path(HT, "run-stamp.R"))
+}
+tree <- tempfile("tree")
+dir.create(tree)
+git <- function(...) {
+  system2("git", c("-C", shQuote(tree), "-c", "user.name=t", "-c",
+                   "user.email=t@t.invalid", "-c",
+                   "core.fsmonitor=false", ...), stdout = FALSE,
+          stderr = FALSE)
+}
+Commit <- function(sha = "") {
+  Sys.setenv(MKP_BUILD_SHA = sha)
+  on.exit(Sys.unsetenv("MKP_BUILD_SHA"))
+  if (exists("RunCommit")) RunCommit(tree) else "none"
+}
+writeLines("a", file.path(tree, "f"))
+git("init", "-q")
+git("add", "f")
+git("commit", "-q", "--no-verify", "-m", "m")
+ok("a clean checkout names its commit", nchar(Commit()) == 40L)
+dir.create(file.path(tree, "src"))
+write.dcf(list(Sha = "built"), file.path(tree, "src", "mkp-build.dcf"))
+ok("an older build record does not name the commit", nchar(Commit()) == 40L)
+writeLines("b", file.path(tree, "f"))
+ok("a dirty tree names no commit", identical(Commit(), NA_character_))
+ok("MKP_BUILD_SHA beats a stale HEAD", identical(Commit("new"), "new"))
+
 ## ---- #622: sbc.R's floor on good sims and on ranks per parameter -----------
 sbcR <- file.path(HT, "sbc.R")
 ArmVerdict <- function(nGood, nP = nGood, mode = "full", nSim = 200L) {
@@ -105,6 +134,20 @@ wd <- Sandbox()
 r <- Run(wd, sbcR, c("--quick", "--arm", "MkNT_geometric", "--out", "out"))
 ok("sbc.R exits non-zero when no sim completes",
    r$status != 0L && grepl("FAIL_EXEC", r$text))
+
+if (requireNamespace("MkPrime", quietly = TRUE)) {
+  wd <- Sandbox(c(
+    "MkPrimeData <- function(x, ...) x",
+    "MkPrimeModel <- function(...) NULL",
+    "MkPrimeMCMC <- function(...) NULL",
+    "RunMkPrime <- function(...) list(samples = cbind(tree_length = runif(100)))"
+  ))
+  r <- Run(wd, sbcR, c("--quick", "--arm", "MkNT_geometric", "--out", "out"))
+  ok("sbc.R does not pass an arm whose rate_log_sd is missing",
+     r$status != 0L && grepl("FAIL_EXEC", r$text))
+} else {
+  cat("(rate_log_sd check skipped: needs MkPrime)\n")
+}
 
 ## ---- #623, #627: the marginal-k SBC drivers ---------------------------------
 drivers <- file.path(MK, c(marginal = "T-SBC-marginal-geometric.R",
@@ -273,7 +316,9 @@ for (arm in names(drivers)) {
        length(kept) == 1L && identical(readRDS(kept)$stamp$runId, "old"))
   writeLines("not an rds file", file.path(shardDir, "sims-shard-000.rds"))
   r <- Task(c(MKP_BUILD_SHA = "abc", SLURM_ARRAY_JOB_ID = "new"))
-  Case("a requeued task replaces a shard cut off mid-write", r$status == 0L)
+  Case("a requeued task replaces a shard cut off mid-write",
+       r$status == 0L && identical(
+         readRDS(file.path(shardDir, "sims-shard-000.rds"))$stamp$runId, "new"))
 }
 
 ## ---- #627: T-OVL with no conclusive p in any cell ---------------------------
@@ -303,7 +348,8 @@ ok("T-OVL: a package that will not load leaves no PASS behind",
 
 ## ---- #627: pool-sampled-batches.R -------------------------------------------
 pool <- file.path(MK, "pool-sampled-batches.R")
-Batch <- function(wd, name, mode = "sampled_k", headline = "PASS", nSkip = 0L) {
+Batch <- function(wd, name, mode = "sampled_k", headline = "PASS", nSkip = 0L,
+                  commit = "abc") {
   dir <- file.path(wd, name)
   dir.create(dir)
   sims <- lapply(seq_len(N), function(i) {
@@ -314,12 +360,14 @@ Batch <- function(wd, name, mode = "sampled_k", headline = "PASS", nSkip = 0L) {
                       rate_log_sd = max(1, min(r, 132)), p = r))
   })
   saveRDS(sims, file.path(dir, "sims.rds"))
-  writeLines(sprintf("Mode flag:     likelihoodMode = '%s'", mode),
+  writeLines(c(sprintf("Mode flag:     likelihoodMode = '%s'", mode),
+               sprintf("Commit:        %s", commit)),
              file.path(dir, "verdict.txt"))
   writeLines(headline, file.path(dir, "verdict-headline.txt"))
 }
 Pool <- function(a = list(), b = list()) {
   wd <- Sandbox()
+  writeLines("PASS", file.path(wd, MK, "sampled-pooled-verdict.txt"))
   do.call(Batch, c(list(wd, "b1"), a))
   do.call(Batch, c(list(wd, "b2"), b))
   c(Run(wd, pool, c("b1", "b2")), wd = wd)
@@ -330,6 +378,11 @@ ok("pool: two accepted batches are pooled",
 r <- Pool(b = list(headline = "INSUFFICIENT_SIMS"))
 ok("pool: a batch its driver rejected is refused",
    r$status != 0L && grepl("not accepted", r$text))
+ok("pool: a refusal leaves no earlier PASS",
+   !file.exists(file.path(r$wd, MK, "sampled-pooled-verdict.txt")))
+r <- Pool(b = list(commit = "def"))
+ok("pool: batches from different commits are refused",
+   r$status != 0L && grepl("different commits", r$text))
 r <- Pool(b = list(nSkip = 30L))
 ok("pool: a batch with under 90% good sims is refused",
    r$status != 0L && grepl("only 170 / 200", r$text))
@@ -353,6 +406,23 @@ if (all(vapply(needed, requireNamespace, logical(1L), quietly = TRUE))) {
       "an empty root" else "a nonexistent root"),
       r$status != 0L && grepl("nothing was checked", r$text))
   }
+  # One task with one binary character, and a log holding `rows` draws.
+  Checked <- function(rows) {
+    top <- tempfile("kp")
+    rep <- file.path(top, "data", "tree_01", "rep_01")
+    task <- file.path(top, "results", "t01_r01")
+    dir.create(rep, recursive = TRUE)
+    dir.create(task, recursive = TRUE)
+    ape::write.nexus.data(list(a = "0", b = "0", c = "1", d = "1"),
+                          file = file.path(rep, "chr1.nex"),
+                          format = "standard")
+    writeLines(c("iteration\tkPrime_1", rows), file.path(task, "mkp_run.log"))
+    Run(Sandbox(), check, c(shQuote(file.path(top, "results")),
+                            shQuote(file.path(top, "data")), "mkp"))$status
+  }
+  ok("check_kprime_order.R passes a clean log", Checked("1\t3") == 0L)
+  ok("check_kprime_order.R fails a log with no rows",
+     Checked(character(0L)) != 0L)
 } else {
   cat("(check_kprime_order.R skipped: needs data.table and MkPrime)\n")
 }

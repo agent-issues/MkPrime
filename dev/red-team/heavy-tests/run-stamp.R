@@ -4,24 +4,25 @@
 # shard or verdict where its own would be. Nothing here deletes a file: an
 # earlier output may be the only record of its run.
 
-# Commit of the code under test: the build record where there is one, else the
-# checkout, else MKP_BUILD_SHA for a tree unpacked from `git archive`.
+# Commit of the code under test: MKP_BUILD_SHA, else a clean checkout.
+# MKP_BUILD_SHA comes first because an archive unpacked over a clone leaves
+# HEAD behind; a dirty tree's HEAD names no particular code. A build record is
+# not consulted: a change to R code or a driver does not renew it.
 RunCommit <- function(root = ".") {
-  record <- file.path(root, "src", "mkp-build.dcf")
-  sha <- if (file.exists(record)) read.dcf(record, "Sha")[[1L]]
-  if ((is.null(sha) || sha %in% c(NA, "unknown")) &&
-        file.exists(file.path(root, ".git"))) {
-    sha <- suppressWarnings(system2(
-      "git", c("-C", shQuote(root), "describe", "--always", "--dirty",
-               "--abbrev=40", shQuote("--exclude=*")),
+  sha <- Sys.getenv("MKP_BUILD_SHA")
+  if (!nzchar(sha) && file.exists(file.path(root, ".git"))) {
+    sha <- tryCatch(suppressWarnings(system2(
+      "git", c("-C", shQuote(root), "-c", "core.fsmonitor=false", "describe",
+               "--always", "--dirty", "--abbrev=40", shQuote("--exclude=*")),
       stdout = TRUE, stderr = FALSE
-    ))
-  }
-  if (length(sha) != 1L || sha %in% c(NA, "", "unknown")) {
-    sha <- Sys.getenv("MKP_BUILD_SHA")
+    )), error = function(e) "")
   }
   # Return:
-  if (nzchar(sha)) sha else NA_character_
+  if (length(sha) == 1L && nzchar(sha) && !endsWith(sha, "-dirty")) {
+    sha
+  } else {
+    NA_character_
+  }
 }
 
 # The stamp a shard task writes into its shard.

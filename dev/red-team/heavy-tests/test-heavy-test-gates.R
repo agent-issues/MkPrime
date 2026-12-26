@@ -154,8 +154,8 @@ FakeBatch <- function(dir, n, rls, L = 100L) {
                       p = r))
   })
   saveRDS(sims, file.path(dir, "sims.rds"))
-  writeLines("Mode flag:     likelihoodMode = 'sampled_k'",
-             file.path(dir, "verdict.txt"))
+  writeLines(c("Mode flag:     likelihoodMode = 'sampled_k'",
+               "Commit:        abc"), file.path(dir, "verdict.txt"))
   writeLines("PASS", file.path(dir, "verdict-headline.txt"))
 }
 RunPool <- function(rls) {

@@ -24,8 +24,12 @@ args  <- commandArgs(trailingOnly = TRUE)
 b1dir <- if (length(args) >= 1) args[[1]] else file.path(MKDIR, "sbc-results-sampled-b1")
 b2dir <- if (length(args) >= 2) args[[2]] else file.path(MKDIR, "sbc-results-sampled-b2")
 
+# Before anything can stop, so that a refusal leaves no earlier PASS standing.
+SetAside(file.path(MKDIR, paste0(c("sampled", "marginal"),
+                                 "-pooled-verdict.txt")))
+
 # A batch is pooled only if its driver reached a full-mode verdict on it.
-readArm <- function(d) {
+readBatch <- function(d) {
   Lines <- function(f) {
     path <- file.path(d, f)
     if (file.exists(path)) readLines(path, warn = FALSE) else character(0L)
@@ -40,14 +44,22 @@ readArm <- function(d) {
   arm <- regmatches(verdict, regexpr("(?<=likelihoodMode = ')[a-z_]+",
                                      verdict, perl = TRUE))
   if (length(arm) != 1L) stop("no likelihoodMode in verdict.txt in ", d)
-  arm
+  commit <- sub("^Commit: +", "", grep("^Commit: ", verdict, value = TRUE))
+  if (length(commit) != 1L || commit == "NA") {
+    stop("no commit in verdict.txt in ", d)
+  }
+  c(arm = arm, commit = commit)
 }
-arm <- unique(c(readArm(b1dir), readArm(b2dir)))
+batches <- rbind(readBatch(b1dir), readBatch(b2dir))
+arm <- unique(batches[, "arm"])
 if (length(arm) != 1L) {
   stop("the batches are different arms: ", paste(arm, collapse = ", "))
 }
+commit <- unique(batches[, "commit"])
+if (length(commit) != 1L) {
+  stop("the batches ran different commits: ", paste(commit, collapse = ", "))
+}
 out <- file.path(MKDIR, sprintf("%s-pooled-verdict.txt", sub("_k$", "", arm)))
-SetAside(out)
 
 readSims <- function(d) {
   f <- file.path(d, "sims.rds")
@@ -127,6 +139,7 @@ cat(sprintf("  (c) no freeze       : %s\n", if (clause_c) "PASS" else "FAIL"))
 
 writeLines(c(
   sprintf("PRE-REGISTERED 2-BATCH VERDICT (%s): %s", arm, verdict),
+  sprintf("commit: %s", commit),
   sprintf("pooled good sims: %d (b1=%d b2=%d), L_used=%d", length(pooled), length(b1), length(b2), L_used),
   sprintf("(a) pooled AD  tl=%.4f rls=%.4f p=%.4f  [>0.05]", pooledAD[["tree_length"]], pooledAD[["rate_log_sd"]], pooledAD[["p"]]),
   sprintf("    batch1 AD  tl=%.4f rls=%.4f p=%.4f  [no <0.01]", batch1AD[["tree_length"]], batch1AD[["rate_log_sd"]], batch1AD[["p"]]),

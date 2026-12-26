@@ -400,9 +400,7 @@ N_CAT          <- 4L
   L <- nrow(samples)
   ranks <- list()
   ranks$tree_length <- .rankOf(tl_true, samples[, "tree_length"])
-  if ("rate_log_sd" %in% colnames(samples)) {
-    ranks$rate_log_sd <- .rankOf(rateLogSd_true, samples[, "rate_log_sd"])
-  }
+  ranks$rate_log_sd <- .rankOf(rateLogSd_true, samples[, "rate_log_sd"])
   if (arm$model == "Mkp") {
     if (arm$prior != "logseries") {
       ranks$p <- .rankOf(p_true, samples[, "p"])
