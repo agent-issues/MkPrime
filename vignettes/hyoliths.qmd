@@ -396,7 +396,7 @@ posterior <- readRDS("hyoliths_posterior.rds") # Load results from file
 ### Log files written during a run
 
 Setting `logFile` in `MkPrimeMCMC()` (as in the production configuration
-above) makes `RunMkPrime()` write, per run (`_1`, `_2`, ... for `nRuns > 1`;
+above) makes `RunMkPrime()` write logs and trees per run (`_1`, `_2`, ... for `nRuns > 1`;
 suffix omitted for a single run):
 
 | File | Format | Contents |
@@ -405,7 +405,7 @@ suffix omitted for a single run):
 | `hyoliths_trees_1.nwk` | One Newick tree string per line | The sampled topology and branch lengths at each `treeThin`-boundary iteration |
 | `hyoliths.ckp` | R serialized object (`saveRDS`) | The state of all runs, read by `ResumeMkPrime()` |
 
-With `nCore > 1`, each worker process also writes its run's state to
+With `nCore > 1` and `nRuns > 1`, each worker process also writes its run's state to
 `hyoliths_1.ckp`, `hyoliths_2.ckp`, ...; if the parent process dies
 abnormally, `ResumeMkPrime()` rebuilds `hyoliths.ckp` from these.
 
