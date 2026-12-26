@@ -222,8 +222,43 @@
   lines <- vapply(seq_len(nRows), function(i) {
     paste(c(iterNums[i], rows[i, ]), collapse = "\t")
   }, character(1L))
-  cat(paste(lines, collapse = "\n"), "\n", file = logFile, append = TRUE, sep = "")
-  invisible(NULL)
+  .AppendText(paste0(lines, "\n", collapse = ""), logFile)
+}
+
+
+# Seconds to wait between attempts to write to a file that another program,
+# such as a spreadsheet or a sync client, has locked.
+.kWriteWaits <- c(0.1, 0.4, 1, 2, 4, 8)
+
+# Append `text` to `file`. An attempt that fails may still have written some of
+# it, so the next writes only the rest.
+.AppendText <- function(text, file, waits = .kWriteWaits,
+                        Write = .AppendBytes) {
+  bytes <- charToRaw(enc2native(text))
+  Size <- function() {
+    size <- file.size(file)
+    if (is.na(size)) 0 else size
+  }
+  for (wait in c(0, waits)) {
+    Sys.sleep(wait)
+    before <- Size()
+    tryCatch(suppressWarnings(Write(bytes, file)), error = function(e) NULL)
+    written <- max(0, Size() - before)
+    if (written >= length(bytes)) return(invisible())
+    bytes <- bytes[seq.int(written + 1, length(bytes))]
+  }
+  cli::cli_abort(c(
+    "Could not write to {.file {file}} in {round(sum(waits))} seconds.",
+    "i" = "Another program may have the file open, or the disk may be full.",
+    "i" = "The job's last checkpoint, if it keeps one, is sound: resume from \\
+           it once the file can be written."
+  ))
+}
+
+.AppendBytes <- function(bytes, file) {
+  con <- file(file, "ab")
+  on.exit(close(con))
+  writeBin(bytes, con)
 }
 
 

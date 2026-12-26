@@ -651,12 +651,13 @@ RunMkPrime <- function(data, tree = NULL,
     ckpIter  <- 0L
     # Flush before saving, so the checkpoint never counts rows the log lacks
     # (serial path only; parallel workers flush on cancel-file detection).
+    logged <- TRUE
     if (!isParallel) {
       flushRuns <- if (shared$actualIter > 0L) shared$runs else runs
       for (i in seq_along(logFilePaths)) {
         tryCatch({
           flushRuns[[i]] <- .FlushUnlogged(flushRuns[[i]], logFilePaths[i])
-        }, error = function(e) NULL)
+        }, error = function(e) logged <<- FALSE)
       }
       if (shared$actualIter > 0L) shared$runs <- flushRuns
     }
@@ -669,7 +670,8 @@ RunMkPrime <- function(data, tree = NULL,
         ckpSaved <- TRUE
         ckpIter  <- synthIter
       }
-    } else if (!is.null(mcmc$checkpointFile) && shared$actualIter > 0L) {
+    } else if (!is.null(mcmc$checkpointFile) && shared$actualIter > 0L &&
+               logged) {
       tryCatch({
         .SaveCheckpoint(shared$runs, mcmc, shared$actualIter,
                         paramNames, mcmc$checkpointFile,
@@ -1864,7 +1866,7 @@ RunMkPrime <- function(data, tree = NULL,
                                  tipLabels)
           r$tree_samples[[r$tree_saved_idx]] <- curTree
           if (!is.null(treeFile))
-            cat(ape::write.tree(curTree), "\n", file = treeFile, append = TRUE)
+            .AppendText(paste0(ape::write.tree(curTree), "\n"), treeFile)
         }
       }
     } else if (phase == "Tuning" && nSaved > 0L) {
@@ -5109,11 +5111,12 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     isParallel <- isStreaming && isTRUE(mcmc$nCore > 1L) && nRuns > 1L
     liveRuns <- shared$runs
     # Flush before saving, so the checkpoint never counts rows the log lacks.
+    logged <- TRUE
     if (!isParallel && !is.null(logFilePaths)) {
       for (i in seq_along(logFilePaths)) {
         tryCatch({
           liveRuns[[i]] <- .FlushUnlogged(liveRuns[[i]], logFilePaths[i])
-        }, error = function(e) NULL)
+        }, error = function(e) logged <<- FALSE)
       }
     }
     # Parallel workers share no state with this session; their per-run
@@ -5145,7 +5148,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     }
     bestIter <- max(c(0, vapply(liveRuns, RunIter, numeric(1L))))
     ckpSaved <- diskIter > 0
-    if (!is.null(mcmc$checkpointFile) && advanced) {
+    if (!is.null(mcmc$checkpointFile) && advanced && logged) {
       tryCatch({
         .SaveCheckpoint(liveRuns, mcmc, bestIter, paramNames,
                         mcmc$checkpointFile,
@@ -6923,7 +6926,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   lines <- paste0("# ", strsplit(plain, "\n", fixed = TRUE)[[1]])
   block <- paste0(paste(lines, collapse = "\n"), "\n")
   for (p in logFilePaths) {
-    cat(block, file = p, append = TRUE, sep = "")
+    .AppendText(block, p)
   }
 }
 
