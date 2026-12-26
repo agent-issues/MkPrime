@@ -3,7 +3,8 @@
 `RunMkPrime()` with convergence criteria can run for hundreds of thousands
 of iterations. On Windows, when the bash tool timeout fires, the child
 Rscript process is **not killed** — it becomes an orphan consuming CPU.
-Repeated retries accumulate orphans that must be killed manually.
+Stop an orphan of your own by its PID (`taskkill //F //PID <pid>`), never by
+image name, which also kills other sessions' and the user's R processes.
 
 ## Triple-guard every subprocess `RunMkPrime()` call
 
@@ -19,7 +20,6 @@ Repeated retries accumulate orphans that must be killed manually.
 ## Template
 
 ```bash
-taskkill //F //IM Rscript.exe 2>/dev/null; sleep 1
 timeout 180 Rscript -e '
   setTimeLimit(elapsed = 150, transient = FALSE)
   pkgbuild::compile_dll(debug = FALSE); devtools::load_all()

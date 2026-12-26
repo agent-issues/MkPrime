@@ -1,9 +1,8 @@
 # Provenance — read before reusing anything in this directory
 
 Audited 2026-09-18 against the open correctness issues on `agent-issues/MkPrime`.
-Amended 2026-09-19: both open questions below are now answered, and the answer
-to the second one is that EG-003's headline correlation was wrong for a reason
-nothing here had considered.
+Amended 2026-09-19: EG-003's headline correlation was wrong because of a pairing
+error. Whether issue #19 affects the `u` marginal is unconfirmed.
 
 ## EG-003's ρ ≈ −0.1 was an artefact of the analysis, not of the sampler (#54)
 
@@ -25,6 +24,8 @@ so `u_post < 0` is impossible for a correctly aligned pair.
 | EG Spearman | −0.111 | **+0.310** |
 | geo mean `u_post` | 0.136 | 0.136 (exactly invariant) |
 | EG mean `u_post` | 1.313 | 1.313 (exactly invariant) |
+| geo P(`u_post` < 0.5) | 0.812 | 0.995 |
+| EG P(`u_post` < 0.5) | 0.216 | 0.122 |
 
 **Survives:** "`u_post` is prior-dominated" *for the geometric arm, as a
 statement about location* — geo shrinks `u` to ≈ 0.14 against a `u_true` mean
@@ -35,14 +36,17 @@ The published figure was a permutation null by construction: the analysis could
 not have detected tracking had there been any.
 
 The means are *exactly* invariant because the error permutes a multiset. That
-is the internal check on the correction, and it is why every marginal claim
-survives while every paired one does not. **This is a re-analysis, not a
+is the internal check on the correction. Only the mean and bias of `u_post` are
+invariant: the median, P(`u_post` < 0.5) and the rest of its distribution are
+computed per character and change. **This is a re-analysis, not a
 re-run** — the stored samples are fine, because the sampler does not care what
 order the characters are in.
 
-`analysis/eg001_upost_compare.R` now reorders the ground truth into the
-sampler's order and asserts the zero-violation property, so the pairing cannot
-silently regress.
+The corrected column comes from
+`../2026-09-18-gspr-eg003-sensitivity/01-character-order-audit.R`, which assumes
+lexical order for summaries lacking `char_idx`. `analysis/eg001_upost_compare.R`
+joins on `char_idx` and refuses such summaries (#286), which includes every
+summary recorded for this campaign.
 
 **Not regenerable from this repository.** That script, and
 `../2026-09-18-gspr-eg003-sensitivity/01-character-order-audit.R`, need inputs
@@ -77,32 +81,29 @@ datasets contain **no neomorphic characters**. `compute_partition_scales` theref
 arms additionally pin `k` through `knownStates`, so the case-25 Gibbs k′ sweep — the second
 symptom of #25 — never runs for them either.
 
-## The #19 question is now answered — for the `u` marginal only
+## Whether #19 affects the `u` marginal is unconfirmed
 
-This section used to say: *do not cite EG-003 as settled without either re-running a subset
-under the #30 fix, or arguing explicitly why the `u` marginal is insensitive to it.* The
-re-run has been done.
+Do not cite EG-003 as settled with respect to #19.
 
 `dev/pilots/2026-09-18-gspr-eg003-sensitivity/` runs a matched `gibbsSpr` TRUE/FALSE grid —
-8 datasets × 3 seeds × 2 arms, 200k iterations — and bounds the effect on the per-character
-`u` marginal at **Δ mean `u_post` ≤ 0.011** and **Δρ ≤ 0.022** at 95% confidence, at or
-below the Monte Carlo noise floor. So the `u` marginal is insensitive to #19, as
-conjectured.
+8 datasets × 3 seeds × 2 arms, 200k iterations — and finds **Δ mean `u_post` ≤ 0.011** and
+**Δρ ≤ 0.022** between arms at 95% confidence. This does not test #19: the commit that added
+the grid (`9c6a58fe`) says both arms ran a post-fix kernel, so they should agree whatever
+the defect did, yet that commit's own `src/mcmc.cpp` still has the defective splits. Which
+binary ran cannot be confirmed (#553).
 
 The sensitivity grid drew its start trees unseeded and did not record them, so
 its arms are not paired on start tree (extra noise, not bias), and its cells
 carry no build commit.
 
-**Not cleared:** the **topology** posteriors — `cid_mk`, `cid_mkp`, `cid_mkp_eg` and
-`thinned_trees` — which were not compared between arms, and which is where #19 does its
-damage. Treat those as contaminated.
+The other support is indirect: `04-conditional-u-sensitivity.R` there perturbs branch
+fractions and topology on 4 trees, with random branch fractions and fixed `p` and
+`rate_log_sd`. Its output is not committed.
 
-Note the two findings are independent: #19 does not touch EG-003, and the reason to doubt
-the published EG-003 correlation is the character-ordering artefact above, which has nothing
-to do with the sampler.
-
-Everything else here should be treated as contaminated unless the same argument is made for
-it specifically.
+The **topology** posteriors — `cid_mk`, `cid_mkp`, `cid_mkp_eg` and `thinned_trees` — were
+not compared between arms, and are where #19 does its damage. Treat those, and everything
+else here, as contaminated. The character-ordering artefact above is independent of the
+sampler.
 
 ## One further reason these numbers are not current
 

@@ -37,8 +37,12 @@ This session (2026-05-27, COLLECT mode):
   | 07205  | — (OOM)  | — (OOM)| 0.4886 |
   | 07206  | **0.3041** | 0.3344 | 0.2999 |
 
-  `by_nt_9v` (data-aware 9v) wins on 3 of 4 matrices where 9v variants
-  converged; on 07206, t_kv ties (Δ=0.004). t_kv is uniformly the worst
+  `by_nt_9v` (data-aware 9v) has the lowest mean on 3 of 4 matrices where 9v
+  variants converged; on 07206, t_kv ties (Δ=0.004). The 07203 margin over t_9v
+  is not distinguishable (z = 0.92, even treating its 34 and 38 autocorrelated
+  trees as independent). The table predates the tip-selection fix `c7a51ca1`,
+  which cannot change it: in none of the six matrices does a reference-tree genus
+  have two tips. t_kv is uniformly the worst
   model on the simpler matrices, but is the only signal we have for the
   larger matrices (07204/07205) until the 9v OOM is resolved (would need
   128 G+ for those at 9v).
