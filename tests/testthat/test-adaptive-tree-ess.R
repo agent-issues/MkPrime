@@ -192,22 +192,18 @@ test_that(".CheckConvergence returns treeEss fields when minTreeEss NULL", {
 
 test_that(".CheckConvergenceFromLogs returns treeEss = NA with skip", {
   # Log-based convergence can't compute tree ESS (no trees on disk)
-  skip_if_not_installed("coda")
   tmpFile <- tempfile(fileext = ".log")
   on.exit(unlink(tmpFile), add = TRUE)
 
   nSamp <- 30L
-  mat <- matrix(rnorm(nSamp), nSamp, 1,
-                dimnames = list(NULL, "log_posterior"))
+  mat <- cbind(Sample = seq_len(nSamp), log_posterior = rnorm(nSamp))
   write.table(mat, tmpFile, sep = "\t", row.names = FALSE, quote = FALSE)
 
   mcmc <- list(minEss = 10, maxRhat = NULL, minTreeEss = 100,
                warmup = 0L, maxWarmup = 0L)
   result <- MkPrime:::.CheckConvergenceFromLogs(tmpFile, "log_posterior", mcmc)
-  if (!is.null(result)) {
-    expect_true(is.na(result$treeEss))
-    expect_equal(result$treeEssPrecision, "skip")
-  }
+  expect_true(is.na(result$treeEss))
+  expect_equal(result$treeEssPrecision, "skip")
 })
 
 

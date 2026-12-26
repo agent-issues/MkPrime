@@ -116,3 +116,18 @@ test_that("LogPrior is -Inf, not an error, for a NULL p (#257)", {
     expect_equal(LogPrior(state, modf, f$mkd), -Inf, label = arm)
   }
 })
+
+test_that("MkPrimeEmpiricalPrior() warns when a trailing zero voids the tail", {
+  expect_warning(
+    emp <- MkPrimeEmpiricalPrior(c(0.6, 0.4, 0), tail_decay = 0.4),
+    "no tail"
+  )
+  expect_identical(emp$tail_start_p, 0)
+  expect_no_warning(MkPrimeEmpiricalPrior(c(0.6, 0.4, 0)))
+})
+
+test_that("MkPrimeEmpiricalPrior() appends its tail to body, then rescales", {
+  emp <- MkPrimeEmpiricalPrior(c(0.6, 0.3), tail_decay = 0.4)
+  expect_equal(unname(emp$body), c(0.6, 0.3) / 1.1)
+  expect_equal(emp$tail_start_p, 0.12 / 1.1)
+})

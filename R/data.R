@@ -40,13 +40,11 @@
 #' Build a `"MkPrimeEmpiricalPrior"` object for use as the `empiricalNObs`
 #' argument of [MkPrimeModel()].
 #'
-#' @param body Numeric vector of probabilities `P(N_obs = 2)`,
-#'   `P(N_obs = 3)`, ..., `P(N_obs = nMax)`.  Need not sum to 1; the
-#'   remaining mass is assumed to lie in the geometric tail.  `P(N_obs = 2)`
-#'   must be positive.
-#' @param tail_decay Geometric decay rate `q` for the tail, with
-#'   `0 < q < 1`.  Default `0` (no tail; pmf truncated at `nMax`).  When
-#'   `0`, `body` must sum to 1.
+#' @param body Numeric vector giving the relative weights of
+#'   `N_obs = 2, ..., nMax`, whose first entry is positive.
+#' @param tail_decay Numeric in `[0, 1)` specifying the decay rate `q` of a
+#'   geometric tail beyond `nMax`; `0` gives no tail, and requires `body` to
+#'   sum to 1.
 #' @param tail_start_k Integer specifying the smallest `k` governed by the
 #'   tail; must be `length(body) + 2L`, as the tail is anchored on the last
 #'   `body` entry.
@@ -54,10 +52,13 @@
 #'   body was derived (for provenance).
 #'
 #' @details
-#' The full pmf is
-#' \deqn{P(N_{obs} = k) = body[k - 1] \quad (k = 2, \ldots, nMax)}
-#' \deqn{P(N_{obs} = k) = c \cdot q^{k - tail\_start\_k} \quad (k \ge tail\_start\_k)}
-#' with `c = tail_start_p` chosen automatically so the pmf normalises to 1.
+#' The tail continues the last entry of `body`, and body and tail are then
+#' rescaled together to sum to 1:
+#' \deqn{P(N_{obs} = k) = body[k - 1] / T \quad (k = 2, \ldots, nMax)}
+#' \deqn{P(N_{obs} = k) = body[nMax - 1] q^{k - nMax} / T \quad (k > nMax)}
+#' where \eqn{T = \sum body + body[nMax - 1] q / (1 - q)}.
+#' So the `body` of the returned object is `body / T`, not `body` itself, and a
+#' last entry of zero leaves no tail.
 #'
 #' @return An object of class `"MkPrimeEmpiricalPrior"`.
 #' @examples
@@ -121,6 +122,12 @@ MkPrimeEmpiricalPrior <- function(body, tail_decay = 0,
     }
     tailStartP <- 0
   } else {
+    if (body[nBody] == 0) {
+      cli::cli_warn(c(
+        "The last entry of {.arg body} is zero, so there is no tail.",
+        i = "The tail continues the last entry: omit trailing zeros."
+      ))
+    }
     # Normalise: body + geometric tail starting with mass tailStartP must
     # sum to 1.  Free parameter: tailStartP.  Anchor the tail so it
     # continues the body's last value (smooth join).
