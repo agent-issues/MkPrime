@@ -286,6 +286,61 @@ test_that("A degenerate stone leaves estimate and SE both undefined (#279)", {
 })
 
 
+test_that("Any number of degenerate stones gives a warning and NA (#575)", {
+  betas <- c(0, 0.25, 0.5, 1)
+  Estimate <- function(bad) {
+    draws <- matrix(-10, 20, 3)
+    draws[, bad] <- -Inf
+    MkPrime:::.SteppingStoneEstimate(list(draws, draws), betas, 0)
+  }
+  expect_warning(one <- Estimate(3), "Stone 3;")
+  expect_warning(two <- Estimate(c(1, 3)), "Stones 1 and 3;")
+  expect_warning(three <- Estimate(1:3), "Stones 1, 2, and 3;")
+  for (est in list(one, two, three)) {
+    expect_true(is.na(est$log_marginal))
+    expect_true(is.na(est$se))
+  }
+})
+
+
+test_that("SE covers half the gap between directions (#576)", {
+  # One stone of constant draws, so that each run's estimate is as given.
+  Estimate <- function(runLogMarginal, ...) {
+    draws <- lapply(runLogMarginal, matrix, 2, 1)
+    MkPrime:::.SteppingStoneEstimate(draws, c(0, 1), 0, ...)
+  }
+  ClassicalSe <- function(x) sd(x) / sqrt(length(x))
+
+  # Direction means as measured on Longrich2010 with 32 short runs.
+  scatter <- rep(c(-12, -4, 4, 12), 4)
+  lagged <- as.vector(rbind(-364.9 + scatter, -416.6 + scatter))
+  expect_warning(est <- Estimate(lagged), "nIter")
+  expect_equal(est$log_marginal, mean(lagged))
+  expect_equal(est$se, (416.6 - 364.9) / 2)
+  expect_lt(ClassicalSe(lagged), est$se / 4)
+
+  agree <- as.vector(rbind(scatter, scatter))
+  expect_no_warning(est <- Estimate(agree))
+  expect_equal(est$se, ClassicalSe(agree))
+
+  # Direction means 1 and -2: a gap the scatter within directions explains.
+  expect_no_warning(est <- Estimate(c(0, -3, 2, -1)))
+  expect_equal(est$se, 1.5)
+
+  # Three runs: two descend, with mean 1, and one ascends.
+  expect_no_warning(est <- Estimate(c(0, -3, 2)))
+  expect_equal(est$se, 2)
+
+  # With two runs the standard error is half their gap already.
+  expect_no_warning(est <- Estimate(c(-0.1, -51.8)))
+  expect_equal(est$se, 25.85)
+
+  oneWay <- c(1, 2, 4)
+  expect_no_warning(est <- Estimate(oneWay, descending = rep(TRUE, 3)))
+  expect_equal(est$se, ClassicalSe(oneWay))
+})
+
+
 test_that("Stepping-stone reports the mean of the runs it gives an SE for (#382)", {
   betas <- c(0, 0.5, 1)
   # Per-stone log ratios (0, 1) in one run and (1, 0) in the other.

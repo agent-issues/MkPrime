@@ -35,8 +35,8 @@ is \code{phyDat}). Ignored if \code{data} is \code{MkPrimeData}.}
 \item{model}{An \code{MkPrimeModel} object. Default: \code{MkPrimeModel()}.}
 
 \item{mcmc}{\code{MkPrimeMCMC} object supplying the move schedule and proposal
-tuning for each stone; its run-length and stopping-rule settings are
-ignored.}
+tuning for each stone; its run-length, stopping-rule and heating
+(\code{nChains}, \code{heat}) settings are ignored.}
 
 \item{nStones}{Number of stepping stones (power posterior levels). Default 50.}
 
@@ -68,11 +68,13 @@ A list with components:
 \describe{
 \item{log_marginal}{Log marginal likelihood estimate: the mean of
 \code{run_log_marginal}.}
-\item{se}{Standard error of the estimate, including any gap between
-descending and ascending runs (see Details); \code{NA} when \code{nRuns = 1}.}
+\item{se}{Standard error of the estimate, never less than half the gap
+between descending and ascending runs (see Details); \code{NA} when
+\code{nRuns = 1}.}
 \item{run_log_marginal}{The estimate from each run alone (length \code{nRuns}).}
 \item{log_ratios}{Per-stone log ratios, averaged over runs (length
-\code{nStones}).}
+\code{nStones}). Under \code{likelihoodMode = "sampled_k"} their sum omits the
+log prior mass that \code{log_marginal} includes (see Details).}
 \item{betas}{The beta schedule used.}
 }
 If any stone of any run has no finite log-likelihood, or an infinite one,
@@ -90,13 +92,16 @@ Every stone runs for \code{warmup + nIter} iterations under the schedule \code{m
 and \code{mcmc} specify, with the moves of any prior-only \code{\link[=MkPrimeExtension]{MkPrimeExtension()}},
 less the 2D joint proposals (which need a correlation this function does not
 adapt) and \code{gibbs_p_marginal} (which is not tempered), and with no weight
-adaptation. An estimate is therefore comparable only with others computed
-under the same \code{model} and \code{mcmc}. An extension's \code{log_prior} need not be
-normalised: the estimate is taken relative to the prior stone.
+adaptation. An extension's \code{log_prior} need not be normalised: the estimate
+is taken relative to the prior stone.
 One iteration performs one move, so a stone updates a parameter about
 \code{nIter} times the weight of the moves that change it; a large tree, whose
 many branch lengths share those weights, needs a correspondingly larger
 \code{nIter}.
+
+Estimates under different models can be compared only where the data and the
+character classification (which characters are neomorphic, transformational
+or of known state) match.
 
 Under \code{likelihoodMode = "sampled_k"}, no stone visits \verb{k'_i < kObs_i}, so
 the prior-only stone is normalised on \verb{k' >= kObs} alone; the estimate adds
@@ -104,27 +109,29 @@ back the log prior mass of that region, integrated numerically over the
 \verb{k'} prior's hyperparameters.
 
 Each run is one chain that carries its state from stone to stone.
-Odd-numbered runs first sample the posterior for \code{burnin} iterations, then
-visit the stones from beta = 1 down to the prior; even-numbered runs climb
-from the prior to beta = 1. A stone too short for the chain to equilibrate
-keeps some of the log-likelihood of the stone before it, which biases a
-descending run upwards and an ascending run downwards (Lartillot & Philippe
-2006). With an even \code{nRuns}, half the runs go each way, so their mean cancels
-much of that bias; a single run descends, and is biased upwards when stones
-are short.
+Odd-numbered runs first sample the posterior (beta = 1) for \code{burnin}
+iterations, then descend from the highest stone, \code{betas[nStones]}, to the
+prior; even-numbered runs climb from the prior to that stone. A stone too
+short for the chain to equilibrate keeps some of the log-likelihood of the
+stone before it, which biases a descending run upwards and an ascending run
+downwards (Lartillot & Philippe 2006). With an even \code{nRuns}, half the runs go
+each way, so the biases partly cancel in their mean, but they need not be
+equal; a single run descends, and is biased upwards when stones are short.
 
 The first run starts from \code{tree}; later runs start from a perturbed copy (a
 few random nearest-neighbour interchanges, unless \code{fixTopology}, and jittered
 branch lengths) and, under a geometric \verb{k'} prior, a random \code{p}. The estimate
 is the mean of the \code{n = nRuns} runs' own estimates; its standard error is
-\eqn{s / \sqrt{n}}, where \eqn{s} is their standard deviation. That spread
-includes the gap between descending and ascending runs, so where stones are
-too short to equilibrate the standard error is large, erring on the side of
-caution. An error computed from each stone's draws alone (the delta method of
-Xie et al. 2011) misses the autocorrelation that carries from stone to stone,
-and can understate the true error several-fold. With few runs the standard
-error is itself uncertain: with the default two it rests on one degree of
-freedom.
+the larger of \eqn{s / \sqrt{n}}, where \eqn{s} is their standard deviation,
+and half the gap between the mean descending and mean ascending estimate.
+More runs shrink the first but not the lag bias, which the second stands in
+for. A warning is given when the gap exceeds what the scatter among runs in
+the same direction explains (a two-sided \emph{t} test at the 5\% level, which
+needs at least three runs): raise \code{nIter}, not \code{nRuns}, to reduce it. With
+two runs the standard error is half their difference, which cannot separate
+lag from chance. An error computed from each stone's draws alone (the delta
+method of Xie et al. 2011) misses the autocorrelation that carries from stone
+to stone, and can understate the true error several-fold.
 }
 \references{
 Lartillot, N., & Philippe, H. (2006). Computing Bayes factors using

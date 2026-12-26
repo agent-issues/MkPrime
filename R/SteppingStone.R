@@ -16,8 +16,8 @@
 #'   is `phyDat`). Ignored if `data` is `MkPrimeData`.
 #' @param model An `MkPrimeModel` object. Default: `MkPrimeModel()`.
 #' @param mcmc `MkPrimeMCMC` object supplying the move schedule and proposal
-#'   tuning for each stone; its run-length and stopping-rule settings are
-#'   ignored.
+#'   tuning for each stone; its run-length, stopping-rule and heating
+#'   (`nChains`, `heat`) settings are ignored.
 #' @param nStones Number of stepping stones (power posterior levels). Default 50.
 #' @param nIter Number of MCMC iterations per stone, each a single move (not
 #'   a sweep through every move type). Default 1000.
@@ -40,11 +40,13 @@
 #'   \describe{
 #'     \item{log_marginal}{Log marginal likelihood estimate: the mean of
 #'       `run_log_marginal`.}
-#'     \item{se}{Standard error of the estimate, including any gap between
-#'       descending and ascending runs (see Details); `NA` when `nRuns = 1`.}
+#'     \item{se}{Standard error of the estimate, never less than half the gap
+#'       between descending and ascending runs (see Details); `NA` when
+#'       `nRuns = 1`.}
 #'     \item{run_log_marginal}{The estimate from each run alone (length `nRuns`).}
 #'     \item{log_ratios}{Per-stone log ratios, averaged over runs (length
-#'       `nStones`).}
+#'       `nStones`). Under `likelihoodMode = "sampled_k"` their sum omits the
+#'       log prior mass that `log_marginal` includes (see Details).}
 #'     \item{betas}{The beta schedule used.}
 #'   }
 #'   If any stone of any run has no finite log-likelihood, or an infinite one,
@@ -55,13 +57,16 @@
 #' and `mcmc` specify, with the moves of any prior-only [MkPrimeExtension()],
 #' less the 2D joint proposals (which need a correlation this function does not
 #' adapt) and `gibbs_p_marginal` (which is not tempered), and with no weight
-#' adaptation. An estimate is therefore comparable only with others computed
-#' under the same `model` and `mcmc`. An extension's `log_prior` need not be
-#' normalised: the estimate is taken relative to the prior stone.
+#' adaptation. An extension's `log_prior` need not be normalised: the estimate
+#' is taken relative to the prior stone.
 #' One iteration performs one move, so a stone updates a parameter about
 #' `nIter` times the weight of the moves that change it; a large tree, whose
 #' many branch lengths share those weights, needs a correspondingly larger
 #' `nIter`.
+#'
+#' Estimates under different models can be compared only where the data and the
+#' character classification (which characters are neomorphic, transformational
+#' or of known state) match.
 #'
 #' Under `likelihoodMode = "sampled_k"`, no stone visits `k'_i < kObs_i`, so
 #' the prior-only stone is normalised on `k' >= kObs` alone; the estimate adds
@@ -69,27 +74,29 @@
 #' `k'` prior's hyperparameters.
 #'
 #' Each run is one chain that carries its state from stone to stone.
-#' Odd-numbered runs first sample the posterior for `burnin` iterations, then
-#' visit the stones from beta = 1 down to the prior; even-numbered runs climb
-#' from the prior to beta = 1. A stone too short for the chain to equilibrate
-#' keeps some of the log-likelihood of the stone before it, which biases a
-#' descending run upwards and an ascending run downwards (Lartillot & Philippe
-#' 2006). With an even `nRuns`, half the runs go each way, so their mean cancels
-#' much of that bias; a single run descends, and is biased upwards when stones
-#' are short.
+#' Odd-numbered runs first sample the posterior (beta = 1) for `burnin`
+#' iterations, then descend from the highest stone, `betas[nStones]`, to the
+#' prior; even-numbered runs climb from the prior to that stone. A stone too
+#' short for the chain to equilibrate keeps some of the log-likelihood of the
+#' stone before it, which biases a descending run upwards and an ascending run
+#' downwards (Lartillot & Philippe 2006). With an even `nRuns`, half the runs go
+#' each way, so the biases partly cancel in their mean, but they need not be
+#' equal; a single run descends, and is biased upwards when stones are short.
 #'
 #' The first run starts from `tree`; later runs start from a perturbed copy (a
 #' few random nearest-neighbour interchanges, unless `fixTopology`, and jittered
 #' branch lengths) and, under a geometric `k'` prior, a random `p`. The estimate
 #' is the mean of the `n = nRuns` runs' own estimates; its standard error is
-#' \eqn{s / \sqrt{n}}, where \eqn{s} is their standard deviation. That spread
-#' includes the gap between descending and ascending runs, so where stones are
-#' too short to equilibrate the standard error is large, erring on the side of
-#' caution. An error computed from each stone's draws alone (the delta method of
-#' Xie et al. 2011) misses the autocorrelation that carries from stone to stone,
-#' and can understate the true error several-fold. With few runs the standard
-#' error is itself uncertain: with the default two it rests on one degree of
-#' freedom.
+#' the larger of \eqn{s / \sqrt{n}}, where \eqn{s} is their standard deviation,
+#' and half the gap between the mean descending and mean ascending estimate.
+#' More runs shrink the first but not the lag bias, which the second stands in
+#' for. A warning is given when the gap exceeds what the scatter among runs in
+#' the same direction explains (a two-sided *t* test at the 5% level, which
+#' needs at least three runs): raise `nIter`, not `nRuns`, to reduce it. With
+#' two runs the standard error is half their difference, which cannot separate
+#' lag from chance. An error computed from each stone's draws alone (the delta
+#' method of Xie et al. 2011) misses the autocorrelation that carries from stone
+#' to stone, and can understate the true error several-fold.
 #'
 #' @references
 #' Lartillot, N., & Philippe, H. (2006). Computing Bayes factors using
@@ -205,6 +212,8 @@ mkp_stepping_stone <- function(data, tree = NULL,
   # Before the stones, so a failed quadrature costs no sampling.
   logZ0 <- .LogZ0(model, mkd)
 
+  descending <- seq_len(nRuns) %% 2L == 1L
+
   # One chain per run walks the whole ladder, carrying its state from stone
   # to stone; that carry-over is why runs, not stones, are the replicates.
   logLiks <- lapply(seq_len(nRuns), function(run) {
@@ -216,14 +225,14 @@ mkp_stepping_stone <- function(data, tree = NULL,
       .DoMove(move, statePtr, tuning = mcmcTuning,
               beta = beta, transIdx = transIdx, mcmcData = mcmcData)
     }
-    descend <- run %% 2L == 1L
-    if (descend) {
+    if (descending[run]) {
       if (verbose) {
         cli::cli_progress_step("Run {run}/{nRuns}: burn-in at beta = 1")
       }
       for (iter in seq_len(burnin)) Step(1)
     }
-    visitOrder <- if (descend) rev(seq_len(nStones)) else seq_len(nStones)
+    visitOrder <- seq_len(nStones)
+    if (descending[run]) visitOrder <- rev(visitOrder)
     runLogLiks <- matrix(NA_real_, nIter, nStones)
     for (visit in seq_len(nStones)) {
       stone <- visitOrder[visit]
@@ -242,11 +251,11 @@ mkp_stepping_stone <- function(data, tree = NULL,
     runLogLiks
   })
 
-  result <- .SteppingStoneEstimate(logLiks, betas, logZ0)
+  result <- .SteppingStoneEstimate(logLiks, betas, logZ0, descending)
   if (verbose) {
     cli::cli_alert_success(
       "Log marginal likelihood: {round(result$log_marginal, 2)} \\
-       (SE: {round(result$se, 2)}, on {nRuns - 1L} df)"
+       (SE: {round(result$se, 2)})"
     )
   }
 
@@ -314,10 +323,10 @@ mkp_stepping_stone <- function(data, tree = NULL,
 
 # `logLiks` holds one draws x stones matrix per run. The estimate is the mean
 # of the runs' own estimates, which are independent where a run's stones are
-# not, so its standard error is the standard error of that mean (#382).
-.SteppingStoneEstimate <- function(logLiks, betas, logZ0) {
+# not, so its standard error comes from their spread (#382).
+.SteppingStoneEstimate <- function(logLiks, betas, logZ0,
+                                   descending = seq_along(logLiks) %% 2L == 1L) {
   nStones <- length(betas) - 1L
-  nRuns <- length(logLiks)
   runRatios <- matrix(vapply(logLiks, .StoneLogRatios, numeric(nStones),
                              betas), nStones)
   runLogMarginal <- colSums(runRatios) + logZ0
@@ -327,17 +336,54 @@ mkp_stepping_stone <- function(data, tree = NULL,
     cli::cli_warn(c(
       "Log marginal likelihood is undefined: {length(degenerate)} stone{?s}
        had no finite log-likelihood, or an infinite one.",
-      "i" = "Stone{?s} {degenerate}; check the model and starting values."
+      "i" = "{cli::qty(length(degenerate))}Stone{?s} {degenerate};
+             check the model and starting values."
     ))
     logMarginal <- NA_real_
     se <- NA_real_
   } else {
     logMarginal <- mean(runLogMarginal)
-    se <- if (nRuns > 1L) stats::sd(runLogMarginal) / sqrt(nRuns) else NA_real_
+    se <- .SteppingStoneSe(runLogMarginal, descending)
   }
   # Return:
   list(log_marginal = logMarginal, se = se, run_log_marginal = runLogMarginal,
        log_ratios = logRatios)
+}
+
+
+# Lag biases the two directions oppositely and does not average out over runs,
+# so half the gap between their means bounds the standard error below (#576).
+# That floor exceeds the runs' own standard error by chance in a third or more
+# of unbiased estimates, so the warning waits for a gap that a t test on the
+# scatter within directions finds significant.
+.SteppingStoneSe <- function(runLogMarginal, descending) {
+  nRuns <- length(runLogMarginal)
+  if (nRuns < 2L) {
+    # Return:
+    return(NA_real_)
+  }
+  se <- stats::sd(runLogMarginal) / sqrt(nRuns)
+  if (length(unique(descending)) < 2L) {
+    # Return:
+    return(se)
+  }
+  byDirection <- split(runLogMarginal, descending)
+  gap <- abs(diff(vapply(byDirection, mean, 0)))[[1]]
+  df <- nRuns - 2L
+  if (df > 0L) {
+    withinSS <- sum((runLogMarginal - stats::ave(runLogMarginal, descending))^2)
+    gapSe <- sqrt(withinSS / df * sum(1 / lengths(byDirection)))
+    if (gap > stats::qt(0.975, df) * gapSe) {
+      cli::cli_warn(c(
+        "Stones are too short to equilibrate: descending and ascending runs
+         differ by {signif(gap, 3)} log units.",
+        "i" = "{.field se} is at least half that gap. Raise {.arg nIter} to
+               reduce it; raising {.arg nRuns} will not."
+      ))
+    }
+  }
+  # Return:
+  max(se, gap / 2)
 }
 
 
