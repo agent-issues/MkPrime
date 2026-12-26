@@ -272,6 +272,11 @@ double singleton_site_prob_jc_impl(const Rcpp::IntegerVector& parent,
 //   F(m): x = a non-background state no tip below carries.
 // Everything with m >= k is dropped: it only feeds totals whose
 // falling-factorial weight is zero. Cost O(nNode * k^2) per rate category.
+//
+// Each partial is stored multiplied by its weight (k-1)_m, making it a sum of
+// pattern probabilities: for k and nObs in the hundreds, the bare partials
+// underflow and the weights overflow. Joining i and j deviants then rescales
+// by (k-1)_{i+j} / ((k-1)_i (k-1)_j), which never exceeds 1.
 // ---------------------------------------------------------------------------
 
 void uninf_nonconst_probs_jc_impl(const Rcpp::IntegerVector& parent,
@@ -322,7 +327,6 @@ void uninf_nonconst_probs_jc_impl(const Rcpp::IntegerVector& parent,
   const int root    = nTip + 1;
   const int nodeStride = nLive * width;
   const double k    = kStates;
-  const double inv_k = 1.0 / k;
   const MkPrime::JCRates jcRates(kStates);
 
   // Per node and live mask: A, D, F, each of `width`, and the highest m
@@ -333,9 +337,14 @@ void uninf_nonconst_probs_jc_impl(const Rcpp::IntegerVector& parent,
   std::vector<double> msgB(width), msgO(width), msgF(width),
                       newA(width), newD(width), newF(width);
 
-  // Falling factorial (k-1)_m.
-  std::vector<double> fall(width, 1.0);
-  for (int m = 1; m < width; ++m) fall[m] = fall[m - 1] * (k - m);
+  // joinWt[i * width + j] = (k-1)_{i+j} / ((k-1)_i (k-1)_j), for i + j < k.
+  std::vector<double> joinWt((size_t)width * width, 0.0);
+  for (int i = 0; i < width; ++i) {
+    double* w = joinWt.data() + (size_t)i * width;
+    w[0] = 1.0;
+    for (int j = 1; j < width - i; ++j)
+      w[j] = w[j - 1] * (k - i - j) / (k - j);
+  }
 
   std::vector<double> total(nLive, 0.0);
   for (int cat = 0; cat < nCat; ++cat) {
@@ -350,7 +359,7 @@ void uninf_nonconst_probs_jc_impl(const Rcpp::IntegerVector& parent,
         int& topN = top[n * nLive + l];
         nodeA[off] = 1.0;
         if (n <= nTip && !isMissing(live[l], n - 1)) {
-          nodeD[off + 1] = 1.0;
+          nodeD[off + 1] = k - 1.0;
           topN = 1;
         } else {
           nodeF[off] = 1.0;  // missing tip, or empty product: A = F = 1
@@ -391,12 +400,16 @@ void uninf_nonconst_probs_jc_impl(const Rcpp::IntegerVector& parent,
         std::fill_n(newD.begin(), topNew + 1, 0.0);
         std::fill_n(newF.begin(), topNew + 1, 0.0);
         for (int i = 0; i <= topPar; ++i) {
+          const double* w = joinWt.data() + (size_t)i * width;
+          const double ai = pa[i], di = pd[i], fi = pf[i];
           for (int j = 0; j <= topCh && i + j <= topNew; ++j) {
-            newA[i + j] += pa[i] * msgB[j];
-            newD[i + j] += pd[i] * msgF[j] + pf[i] * msgO[j];
-            newF[i + j] += pf[i] * msgF[j];
+            newA[i + j] += w[j] * (ai * msgB[j]);
+            newD[i + j] += w[j] * (di * msgF[j] + fi * msgO[j]);
+            newF[i + j] += w[j] * (fi * msgF[j]);
           }
         }
+        // With k - 1 deviants no state is unused, so F has no meaning there.
+        if (topNew == kStates - 1) newF[topNew] = 0.0;
         std::copy_n(newA.begin(), topNew + 1, pa);
         std::copy_n(newD.begin(), topNew + 1, pd);
         std::copy_n(newF.begin(), topNew + 1, pf);
@@ -409,16 +422,17 @@ void uninf_nonconst_probs_jc_impl(const Rcpp::IntegerVector& parent,
       const double* a = nodeA.data() + off;
       const double* d = nodeD.data() + off;
       const double* f = nodeF.data() + off;
-      // R(m): P(one labelled pattern class with m deviants), summed over T.
+      // P(background on nObs - m tips, m deviants), summed over T, labellings
+      // and the k background states.
       auto rootProb = [&](int m) {
-        return inv_k * (a[m] + d[m] + (k - 1.0 - m) * f[m]);
+        return a[m] + d[m] + (k - 1.0 - m) * f[m];
       };
       const int mBg = std::min(mMax[l], nObs[l] - 2);  // background on >= 2 tips
-      for (int m = 1; m <= mBg; ++m) total[l] += k * fall[m] * rootProb(m);
+      for (int m = 1; m <= mBg; ++m) total[l] += rootProb(m);
       if (nObs[l] <= kStates) {
         // All observed tips distinct: each such pattern appears once per
         // choice of which tip is taken as background.
-        total[l] += k * fall[nObs[l] - 1] * rootProb(nObs[l] - 1) / nObs[l];
+        total[l] += rootProb(nObs[l] - 1) / nObs[l];
       }
     }
   }
