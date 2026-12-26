@@ -11,7 +11,8 @@
   startTime,
   recentAcc,
   paramNames,
-  phase = "Sample"
+  phase = "Sample",
+  treeEss = NA_real_
 )
 }
 \description{
