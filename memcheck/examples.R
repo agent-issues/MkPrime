@@ -14,8 +14,9 @@ for (topic in names(example_db)) {
   exFile <- tempfile(fileext = ".R")
   tools::Rd2ex(example_db[[topic]], exFile)
 
-  # Rd2ex() writes no file for a topic without examples
-  if (!file.exists(exFile)) {
+  # Rd2ex() writes no file for a topic without examples, and only comments
+  # for one whose examples are all \dontrun
+  if (!file.exists(exFile) || !length(parse(exFile))) {
     cat("No example found for topic:", topic, "\n")
     next
   }

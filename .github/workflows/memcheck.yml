@@ -272,6 +272,8 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           dependencies: ${{ matrix.config.test == 'vignettes' && '"soft"' || '"hard"' }}
+          # Without TreeDist the TreeESS example does nothing
+          extra-packages: ${{ matrix.config.test == 'examples' && 'TreeDist' || '' }}
           needs: memcheck
 
       - name: Reinstall ASan-linked packages from source
