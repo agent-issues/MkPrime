@@ -127,12 +127,12 @@
 #'
 #' @section Locks:
 #'
-#' While a job runs, a folder such as `run.log.lock` beside each named log and
-#' checkpoint keeps other processes from writing to it. One left by a process
-#' that was killed is replaced, with a message, by the next call on the same
-#' computer. Another computer cannot tell whether that process has ended, so a
-#' cluster job requeued on another node stops with an error that names the
-#' folders to delete.
+#' While a job runs, a folder such as `run.log.lock` beside each log, tree file
+#' and checkpoint that it was asked to write keeps other processes from writing
+#' to that file. One left by a process that was killed is replaced, with a
+#' message, by the next call on the same computer. Another computer cannot tell
+#' whether that process has ended, so a cluster job requeued on another node
+#' stops with an error that names the folders to delete.
 #'
 #' @seealso Summarise and diagnose with [ConvergenceDiagnostics()], [AutoBurnin()],
 #'   [SetBurnin()] and [TreeESS()]; read streamed logs with [ReadMkLog()] and
@@ -174,8 +174,10 @@ RunMkPrime <- function(data, tree = NULL,
   }
 
   # A saved `mcmc`, or one made in another directory, was not checked against
-  # the files that are there now.
+  # the files that are there now; one whose `logFile` was set by hand names no
+  # checkpoint, though the user has not refused one.
   if (!is.null(mcmc$logFile)) {
+    if (!isTRUE(mcmc$noCheckpoint)) mcmc$checkpointFile <- .JobCkp(mcmc)
     .RefuseSharedFiles(list(log = mcmc$logFile, ckp = mcmc$checkpointFile,
                             tree = mcmc$treeFile), mcmc$nRuns)
   }
@@ -368,8 +370,7 @@ RunMkPrime <- function(data, tree = NULL,
     }
   }
   # A run whose log is temporary checkpoints beside it, so that it can be
-  # resumed within the session. With a named log, `NULL` means the user asked
-  # for no checkpoint.
+  # resumed within the session.
   if (isTempCkp) {
     mcmc$checkpointFile <- sub("\\.[^.]+$", ".ckp", mcmc$logFile)
   }
@@ -4314,6 +4315,13 @@ RunMkPrime <- function(data, tree = NULL,
     hasOwn <- !vapply(ownTrees, is.null, logical(1))
     payload$treeFilePaths[hasOwn] <- unlist(ownTrees[hasOwn])
     payload$paramNames    <- paramNames
+    # Kept once found, as another job may since have replaced the log.
+    for (i in which(!vapply(runs, is.null, logical(1)))) {
+      if (is.null(runs[[i]]$first_row) && isTRUE(runs[[i]]$saved_idx > 0L)) {
+        row <- .FirstRow(payload$logFilePaths[i])
+        if (!is.na(row)) payload$runs[[i]]$first_row <- row
+      }
+    }
   }
   # A master save names the move set from its runs, so that a resume can check
   # it rebuilt the same one.
@@ -4837,7 +4845,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
                       .TreeFilePaths(mcmc$treeFile, nRuns)
     # The place of a temporary log that is lost may be gone too.
     toLock <- .FilesToLock(mcmc, logFilePaths, treeFilePaths)
-    .Lock(toLock[file.exists(toLock)], locks)
+    .Lock(toLock[dir.exists(dirname(toLock))], locks)
 
     # Check whether log files exist.  If they were temp files (deleted on
     # clean exit), recreate them so the chain can resume from checkpoint
@@ -4874,6 +4882,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
         writeLines(paste(c("Sample", paramNames), collapse = "\t"),
                    logFilePaths[i])
         runs[[i]]$log_path       <- logFilePaths[i]
+        runs[[i]]$first_row      <- NULL
         runs[[i]]$saved_idx      <- 0L
         runs[[i]]$tree_saved_idx <- 0L
         runs[[i]]$tree_samples   <- NULL
@@ -5009,7 +5018,8 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
       nSaved <- as.integer(runs[[run]]$saved_idx %||% 0L)
       .TruncateLogToN(logFilePaths[run], nSaved,
                       sampling = identical(runs[[run]]$phase, "Sample"),
-                      header = logHeader, rewind = rewind)
+                      header = logHeader, rewind = rewind,
+                      firstRow = if (nSaved > 0L) runs[[run]]$first_row)
       .TruncateTreeToN(
         treeFilePaths[run],
         as.integer(runs[[run]]$tree_saved_idx %||% 0L),
@@ -5023,7 +5033,10 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     }
   }
   for (run in seq_along(treeFilePaths)) {
-    if (file.exists(treeFilePaths[run]) && is.null(runs[[run]]$tree_samples)) {
+    if (!file.exists(treeFilePaths[run])) {
+      # The run had saved no trees, or its log was lost.
+      file.create(treeFilePaths[run])
+    } else if (is.null(runs[[run]]$tree_samples)) {
       runs[[run]]$tree_samples <- .ReadRunTrees(treeFilePaths[run], tipLabels)
     }
   }

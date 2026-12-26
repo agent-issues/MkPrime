@@ -41,7 +41,7 @@ AllFiles <- function(dir) {
 Locks <- function(dir) list.files(dir, "\\.lock", all.files = TRUE)
 
 # A lock as another process would have left it.
-FakeLock <- function(file, pid, start, host = Sys.info()[["nodename"]]) {
+FakeLock <- function(file, pid, start, host = .HostName()) {
   lock <- paste0(file, ".lock")
   dir.create(lock)
   writeLines(c(paste("host:", host), "since: 2026-01-02 03:04:05 GMT",
@@ -131,6 +131,30 @@ test_that("overwriting a copied job leaves the original alone (#654)", {
   before <- Md5(AllFiles(orig))
   OwnRun(d, OwnMcmc(file.path(copy, "x.log")), overwrite = TRUE)
   expect_identical(Md5(AllFiles(orig)), before)
+})
+
+test_that("overwriting refuses results that are evidently others' (#654)", {
+  d <- OwnData()
+  dir <- withr::local_tempdir()
+  log <- file.path(dir, "x.log")
+  Refused <- function(match, ...) {
+    before <- Md5(AllFiles(dir))
+    expect_error(OwnRun(d, OwnMcmc(log, ...), overwrite = TRUE), match)
+    expect_identical(Md5(AllFiles(dir)), before)
+  }
+  # The log of a job `x_1` that kept no checkpoint.
+  one <- file.path(dir, "x_1.log")
+  FakeLog(one)
+  Refused("x_1\\.log.*x_2\\.log", nRuns = 2L)
+
+  # A job on this log that has a checkpoint of another name.
+  unlink(one)
+  FakeLog(log)
+  FakeCkp(file.path(dir, "x.ckp"), log)
+  Refused("checkpoints to .*x\\.ckp",
+          checkpointFile = file.path(dir, "y.ckp"))
+  set.seed(6545)
+  expect_no_error(OwnRun(d, OwnMcmc(log), overwrite = TRUE))
 })
 
 test_that("a call that fails leaves the job it would replace (#654)", {
@@ -371,7 +395,8 @@ test_that("a job that is running cannot be started again (#655)", {
   })
   set.seed(6551)
   res <- OwnRun(d, mcmc)
-  expect_setequal(seen$locks, c("x.log.lock", "x.ckp.lock"))
+  expect_setequal(seen$locks,
+                  c("x.log.lock", "x.ckp.lock", "x_trees.nwk.lock"))
   for (call in c("again", "resume", "over", "renamed")) {
     expect_match(seen[[call]], "Another process may be writing")
   }
@@ -385,6 +410,69 @@ test_that("a job that is running cannot be started again (#655)", {
   # The locks are gone, so the job can go on.
   allow_warning(ResumeMkPrime(ckp, d$pd, mcmc = list(nIter = 2000L)),
                 "maxWarmup")
+  expect_identical(Locks(dir), character(0))
+})
+
+test_that("a live job's files are safe from jobs that share only some (#655)", {
+  d <- OwnData()
+  dir <- withr::local_tempdir()
+  log <- file.path(dir, "x.log")
+  seen <- new.env()
+  mcmc <- OwnMcmc(log, 1500L, nRuns = 2L, plotEvery = 500L,
+                  progressFn = function(i) {
+    if (i$iter != 1500L) return()
+    before <- Md5(list.files(dir, full.names = TRUE, pattern = "[a-z0-9]$"))
+    Refused <- function(...) {
+      tryCatch(OwnRun(d, OwnMcmc(..., progressFn = function(i) NULL),
+                      overwrite = TRUE),
+               error = conditionMessage)
+    }
+    # One that is to keep no checkpoint, and another number of runs.
+    seen$noCkp <- Refused(log, checkpointFile = FALSE)
+    # One that names this job's trees as its own.
+    seen$trees <- Refused(file.path(dir, "y.log"),
+                          treeFile = file.path(dir, "x_trees_1.nwk"))
+    after <- Md5(list.files(dir, full.names = TRUE, pattern = "[a-z0-9]$"))
+    seen$same <- c(seen$same, identical(after, before))
+  })
+  set.seed(6555)
+  OwnRun(d, mcmc)
+  expect_match(seen$noCkp, "Another process may be writing")
+  expect_match(seen$trees, "Another process may be writing")
+  expect_identical(unique(seen$same), TRUE)
+  expect_identical(Locks(dir), character(0))
+})
+
+test_that("extra files of the old job are locked before any goes (#655)", {
+  d <- OwnData()
+  dir <- withr::local_tempdir()
+  log <- file.path(dir, "x.log")
+  logs <- .LogFilePaths(log, 3L)
+  for (f in logs) FakeLog(f)
+  FakeCkp(file.path(dir, "x.ckp"), log, logs)
+  other <- Bystander()
+  lock <- FakeLock(logs[3], other$get_pid(), .ProcessStart(other$get_pid()))
+  before <- Md5(list.files(dir, "(log|ckp)$", full.names = TRUE))
+  expect_error(OwnRun(d, OwnMcmc(log, checkpointFile = FALSE),
+                      overwrite = TRUE), "x_3\\.log\\.lock")
+  expect_identical(Locks(dir), "x_3.log.lock")
+  expect_identical(Md5(list.files(dir, "(log|ckp)$", full.names = TRUE)),
+                   before)
+})
+
+test_that("a lock knows its owner and file by any name (#655)", {
+  local_mkp_verbosity()
+  dir <- withr::local_tempdir()
+  file <- file.path(normalizePath(dir, "/"), "x.log")
+  locks <- .NewLocks()
+  .Lock(file, locks)
+  dir.create(file.path(dir, "sub"))
+  expect_no_message(.Lock(file.path(dir, "sub", "..", "x.log"), locks))
+  expect_length(locks$paths, 1L)
+  # Nor is a lock lost to a session by its computer being renamed.
+  owner <- file.path(paste0(file, ".lock"), "owner")
+  writeLines(sub("^host: .*", "host: renamed", readLines(owner)), owner)
+  .Unlock(locks)
   expect_identical(Locks(dir), character(0))
 })
 
@@ -450,7 +538,9 @@ test_that("a parallel job's locks name its workers (#655)", {
   )
   set.seed(6554)
   OwnRun(d, mcmc)
-  expect_setequal(seen$locks, c("x.ckp.lock", "x_1.log.lock", "x_2.log.lock"))
+  files <- c("x.ckp", "x_1.ckp", "x_2.ckp", "x_1.log", "x_2.log",
+             "x_trees_1.nwk", "x_trees_2.nwk")
+  expect_setequal(seen$locks, paste0(files, ".lock"))
   expect_identical(seen$owner$pid[1], Sys.getpid())
   expect_length(unique(seen$owner$pid), 3L)
   expect_identical(Locks(dir), character(0))
@@ -501,6 +591,18 @@ test_that("a job without a checkpoint does not inherit one (#591)", {
   before <- Md5(other)
   OwnRun(d, noCkp, overwrite = TRUE)
   expect_identical(Md5(other), before)
+})
+
+test_that("a log named after the fact still brings a checkpoint (#591)", {
+  d <- OwnData()
+  dir <- withr::local_tempdir()
+  mcmc <- OwnMcmc(NULL)
+  mcmc$logFile <- file.path(dir, "x.log")
+  set.seed(5915)
+  OwnRun(d, mcmc)
+  expect_setequal(list.files(dir), c("x.log", "x.ckp"))
+  mcmc$nIter <- 1500L
+  expect_equal(OwnRun(d, mcmc)$nSamples, 200L)
 })
 
 test_that("an interrupted job without a checkpoint is recovered (#591)", {

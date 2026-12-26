@@ -171,6 +171,16 @@
 }
 
 
+# The first sample in a log, which tells its job's from another's; `NA` if
+# there is none.
+.FirstRow <- function(logFile) {
+  lines <- tryCatch(suppressWarnings(readLines(logFile, n = 1000L)),
+                    error = function(e) character(0))
+  lines[nzchar(lines) & !startsWith(lines, "#") &
+          !startsWith(lines, "Sample\t")][1]
+}
+
+
 # Stop if a job that is to start afresh would write over earlier results.
 .RefuseOldResults <- function(mcmc, files) {
   kept <- files[vapply(files, .HoldsResults, logical(1))]
@@ -193,6 +203,49 @@
 }
 
 
+# Whether each of `files` is among those that `ckp`, read from `ckpFile`,
+# records as its job's.
+.ListedIn <- function(files, ckp, ckpFile,
+                      set = c(ckp$logFilePaths, ckp$treeFilePaths)) {
+  startDir <- .RunDirectory(ckp$mcmc$checkpointFile, ckpFile)
+  set <- .ForwardSlashes(.AbsolutePath(as.character(set), startDir))
+  vapply(files, function(f) any(.SamePath(f, set)), logical(1))
+}
+
+
+# Stop if `overwrite = TRUE` would replace results that are evidently not
+# those of the job being replaced, whose checkpoint is `old`.
+.RefuseOthersResults <- function(mcmc, writes, old, ckpFile) {
+  mine <- .ListedIn(writes, old, ckpFile)
+  full <- writes[!mine & vapply(writes, .HoldsResults, logical(1))]
+
+  # A job that keeps its checkpoint where one with this log would by default.
+  byName <- paste0(.LogBase(mcmc$logFile), ".ckp")
+  other <- if (!.SamePath(byName, ckpFile)) .ReadCkp(byName)
+  its <- full[.ListedIn(full, other, byName)]
+  # A job starts all of its runs' logs together.
+  logs <- .LogFilePaths(mcmc$logFile, mcmc$nRuns)
+  first <- .IsFile(utils::head(logs, 2L))
+  lone <- if (sum(first) < length(first)) intersect(full, logs[first])
+
+  taken <- c(its, lone)
+  if (length(taken)) {
+    cli::cli_abort(c(
+      "{.code overwrite = TRUE} would replace another job's results in \\
+       {.file {unique(taken)}}.",
+      "x" = if (length(its)) {
+        "That job checkpoints to {.file {byName}}, not {.file {ckpFile}}."
+      } else {
+        "A job with several runs would also have left \\
+         {.file {logs[!first]}}."
+      },
+      "i" = "Give this job other file names, or first move those files \\
+             elsewhere."
+    ))
+  }
+}
+
+
 # Clear away what is left of the job that this one replaces: its extra runs'
 # files, and the checkpoints that could otherwise be merged into this job's.
 # Only files that its checkpoint shows to be its own are deleted: any other
@@ -200,19 +253,29 @@
 .DiscardOldJob <- function(mcmc, writes, locks) {
   ckpFile <- .JobCkp(mcmc)
   old <- .ReadCkp(ckpFile)
-  startDir <- .RunDirectory(old$mcmc$checkpointFile, ckpFile)
-  Among <- function(files, set) {
-    set <- .ForwardSlashes(.AbsolutePath(as.character(set), startDir))
-    vapply(files, function(f) any(.SamePath(f, set)), logical(1))
-  }
   keepsCkp <- !is.null(mcmc$checkpointFile)
-  if (!keepsCkp && !Among(mcmc$logFile, old$mcmc$logFile)) old <- NULL
-  .ClearObeyedCancelFile(mcmc$cancelFile, old$runs)
+  if (!keepsCkp &&
+      !.ListedIn(mcmc$logFile, old, ckpFile, old$mcmc$logFile)) {
+    old <- NULL
+  }
+  .RefuseOthersResults(mcmc, writes, old, ckpFile)
 
+  logs <- c(mcmc$logFile, .NumberedFiles(mcmc$logFile))
+  extra <- c(logs, mcmc$treeFile, .NumberedFiles(mcmc$treeFile))
+  extra <- extra[.IsFile(extra)]
+  extra <- extra[!vapply(extra, function(f) any(.SamePath(f, writes)),
+                         logical(1))]
+  itsLog <- vapply(sprintf("%s.ckp", .LogBase(extra)), .CkpLog, character(1))
+  own <- itsLog %in% c(NA, .FileKey(mcmc$logFile)) &
+    .ListedIn(extra, old, ckpFile)
+
+  # Nothing goes until every lock is held.
+  .Lock(extra[own], locks)
+  .ClearObeyedCancelFile(mcmc$cancelFile, old$runs)
   if (keepsCkp || !is.null(old)) {
     oldNRuns <- old$mcmc$nRuns %||% 0L
     runCkps <- .CkpFilePaths(ckpFile, max(2L, mcmc$nRuns, oldNRuns))
-    own <- vapply(seq_along(runCkps), function(i) {
+    ownCkp <- vapply(seq_along(runCkps), function(i) {
       ckp <- .ReadCkp(runCkps[i])
       if (is.null(ckp$mcmc$checkpointFile)) {
         i <= oldNRuns
@@ -220,18 +283,9 @@
         .IsRunCkp(ckp, ckpFile)
       }
     }, logical(1))
-    unlink(c(if (!keepsCkp) ckpFile, runCkps[own],
-             paste0(c(ckpFile, runCkps[own]), ".tmp")))
+    unlink(c(if (!keepsCkp) ckpFile, runCkps[ownCkp],
+             paste0(c(ckpFile, runCkps[ownCkp]), ".tmp")))
   }
-
-  logs <- c(mcmc$logFile, .NumberedFiles(mcmc$logFile))
-  extra <- c(logs, mcmc$treeFile, .NumberedFiles(mcmc$treeFile))
-  extra <- extra[.IsFile(extra) & !Among(extra, writes)]
-  if (!length(extra)) return(invisible())
-  itsLog <- vapply(paste0(.LogBase(extra), ".ckp"), .CkpLog, character(1))
-  own <- itsLog %in% c(NA, .FileKey(mcmc$logFile)) &
-    Among(extra, c(old$logFilePaths, old$treeFilePaths))
-  .Lock(extra[own & extra %in% logs], locks)
   unlink(extra[own])
   if (any(!own)) {
     .AlertInfo("Left {.file {extra[!own]}} in place: no checkpoint shows that \\
@@ -367,26 +421,34 @@
 # such as a spreadsheet or a sync client, has locked.
 .kWriteWaits <- c(0.1, 0.4, 1, 2, 4, 8)
 
-# Append `text` to `file`. An attempt that fails may still have written some of
-# it, so the next writes only the rest.
+# Append `text` to `file`, which must exist. An attempt that fails may still
+# have written some of it, so the next writes only the rest; how much is
+# judged from the file's size, and nothing is written while that is unknown.
 .AppendText <- function(text, file, waits = .kWriteWaits,
                         Write = .AppendBytes) {
   bytes <- charToRaw(enc2native(text))
-  Size <- function() {
+  start <- NA
+  Written <- function() {
     size <- file.size(file)
-    if (is.na(size)) 0 else size
+    if (is.na(start)) start <<- size
+    size - start
   }
   for (wait in c(0, waits)) {
     Sys.sleep(wait)
-    before <- Size()
-    tryCatch(suppressWarnings(Write(bytes, file)), error = function(e) NULL)
-    written <- max(0, Size() - before)
-    if (written >= length(bytes)) return(invisible())
-    bytes <- bytes[seq.int(written + 1, length(bytes))]
+    written <- Written()
+    if (is.na(written)) next
+    if (written < 0) break
+    if (written < length(bytes)) {
+      rest <- bytes[seq.int(written + 1, length(bytes))]
+      tryCatch(suppressWarnings(Write(rest, file)), error = function(e) NULL)
+      written <- Written()
+    }
+    if (!is.na(written) && written >= length(bytes)) return(invisible())
   }
   cli::cli_abort(c(
-    "Could not write to {.file {file}} in {round(sum(waits))} seconds.",
-    "i" = "Another program may have the file open, or the disk may be full.",
+    "Could not write to {.file {file}}.",
+    "i" = "Another program may have it open or have changed it, or the disk \\
+           may be full.",
     "i" = "The job's last checkpoint, if it keeps one, is sound: resume from \\
            it once the file can be written."
   ))
@@ -624,10 +686,12 @@
 #
 # A run logs its move weights as it starts sampling, so one whose checkpoint
 # predates that (`sampling = FALSE`) will log them again. `header` is given to
-# a log that has lost its own. `rewind = FALSE` only checks the log.
+# a log that has lost its own. `rewind = FALSE` only checks the log, whose
+# first sample must be `firstRow`, if that was recorded.
 # @keywords internal
 .TruncateLogToN <- function(logFile, nDataRows, sampling = TRUE,
-                            header = NULL, rewind = TRUE) {
+                            header = NULL, rewind = TRUE,
+                            firstRow = NULL) {
   torn <- .TornTailBytes(logFile)
   lines <- readLines(logFile, warn = FALSE)
   if (torn > 0) lines <- lines[-length(lines)]
@@ -637,6 +701,16 @@
   isData <- !isNote & !isHeader
   nData <- sum(isData)
 
+  if (nData > 0L && !is.null(firstRow) &&
+      !identical(lines[isData][1], firstRow)) {
+    cli::cli_abort(c(
+      "The samples in {.file {logFile}} are not this job's.",
+      "x" = "The first differs from the one that the checkpoint recorded: \\
+             another job may have replaced the file.",
+      "i" = "Restore the file. Or, to continue from the checkpoint without \\
+             its earlier samples, move the file elsewhere."
+    ))
+  }
   if (nData < nDataRows) {
     cli::cli_abort(c(
       "Log file {.file {logFile}} has lost samples.",

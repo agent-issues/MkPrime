@@ -514,7 +514,10 @@ test_that("a log that has lost its header is given one (#657)", {
   ckp <- WarmupJob(d, dir)
   header <- readLines(log, 1L)
   file.create(log)
+  # Nor was there a tree to lose.
+  unlink(file.path(dir, "run_trees.nwk"))
   Resume(ckp, d, 1500L)
+  expect_identical(NTrees(file.path(dir, "run_trees.nwk")), 100L)
   expect_identical(readLines(log, 1L), header)
   expect_identical(sum(startsWith(readLines(log), "Sample\t")), 1L)
   expect_identical(LogIters(log), seq.int(1005L, 1500L, by = 5L))
@@ -550,6 +553,27 @@ test_that("unreadable checkpoints are reported (#657)", {
   WriteRun(1)
   res <- Resume(ckp, d, 1500L)
   expect_equal(res$nSamples, 400L)
+})
+
+test_that("a log that another job has replaced is not rewound (#654)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  ckp <- file.path(dir, "a.ckp")
+  set.seed(20)
+  StartJob(d, dir, nRuns = 1L, checkpointFile = ckp)
+  allow_warning(
+    RunMkPrime(d$pd, d$tree, overwrite = TRUE, mcmc = JobMcmc(
+      dir, 1500L, nRuns = 1L, checkpointFile = file.path(dir, "b.ckp")
+    )),
+    "maxWarmup"
+  )
+  before <- Snapshot(dir)
+  expect_error(Resume(ckp, d, 2000L), "not this job's")
+  expect_identical(Snapshot(dir), before)
+  # The job that replaced it goes on, as often as it is resumed.
+  b <- file.path(dir, "b.ckp")
+  Resume(b, d, 2000L)
+  expect_equal(Resume(b, d, 2500L)$nSamples, 400L)
 })
 
 test_that("another job's checkpoint is not merged as a run's (#657)", {

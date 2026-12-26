@@ -20,7 +20,9 @@
   if (!length(files)) return(invisible())
   paths <- unique(paste0(.AbsolutePath(as.character(files)), ".lock"))
   held <- list()
-  for (path in setdiff(paths, locks$paths)) {
+  for (path in paths) {
+    # The same file may be named in another way.
+    if (any(.SamePath(path, locks$paths))) next
     held[[path]] <- .TakeLock(path, locks)
   }
   if (length(held)) {
@@ -118,11 +120,22 @@
   }, numeric(1))
   tmp <- file.path(path, "owner.tmp")
   writeLines(c(
-    paste("host:", Sys.info()[["nodename"]]),
+    paste("host:", .HostName()),
     paste("since:", format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")),
     sprintf("process: %d %.3f", as.integer(pids), start)
   ), tmp)
   file.rename(tmp, file.path(path, "owner"))
+}
+
+
+# The system whose process IDs this session sees. Windows and its Linux
+# subsystem share a name, as may a computer and its containers, but each
+# numbers its own processes.
+.HostName <- function() {
+  namespace <- Sys.readlink("/proc/self/ns/pid")
+  initial <- c("", NA, "pid:[4026531836]")
+  paste0(Sys.info()[["nodename"]], " (", Sys.info()[["sysname"]],
+         if (!namespace %in% initial) paste0(" ", namespace), ")")
 }
 
 
@@ -175,27 +188,28 @@
 
 
 # Whether each process in `owner` is still running. An ID may since have been
-# given to another process, which will have started at another time.
+# given to another process, which will have started at another time. The margin
+# is for systems that reckon that time from a clock that may be corrected.
 .OwnerAlive <- function(owner) {
   mapply(function(pid, start) {
     now <- .ProcessStart(pid)
-    !is.null(now) && !isTRUE(abs(now - start) > 5)
+    !is.null(now) && !isTRUE(abs(now - start) > 60)
   }, owner$pid, owner$start)
 }
 
 
 .IsOwnProcess <- function(owner) {
-  owner$host == Sys.info()[["nodename"]] && owner$pid[1] == Sys.getpid() &&
-    .OwnerAlive(owner)[1]
+  # A computer's name may change when it changes network.
+  owner$pid[1] == Sys.getpid() && .OwnerAlive(owner)[1]
 }
 
 
 # Whether a lock's processes have all ended. Those on another computer cannot
 # be checked, so are taken to be running.
 .IsAbandoned <- function(owner, path) {
-  if (owner$host != Sys.info()[["nodename"]]) return(FALSE)
+  if (owner$host != .HostName()) return(FALSE)
   # A lock that this session took and could not remove.
-  if (.IsOwnProcess(owner)) return(!path %in% .mkp_env$locks)
+  if (.IsOwnProcess(owner)) return(!any(.SamePath(path, .mkp_env$locks)))
   # The workers of a session that was killed are stopped within seconds.
   for (wait in c(0, 1, 2, 3, 4)) {
     Sys.sleep(wait)
@@ -210,9 +224,9 @@
 .DescribeOwner <- function(owner) {
   if (is.null(owner)) return("Its lock does not say which process holds it.")
   pid <- owner$pid[1]
-  process <- if (owner$host != Sys.info()[["nodename"]]) {
+  process <- if (owner$host != .HostName()) {
     paste0("Process ", pid, " on ", owner$host,
-           ", which cannot be checked from this computer,")
+           ", which cannot be checked from here,")
   } else if (.OwnerAlive(owner)[1]) {
     paste0(if (pid == Sys.getpid()) "This R session, process " else "Process ",
            pid, " on this computer")
@@ -225,10 +239,10 @@
 }
 
 
-# The files whose locks stand for all of a job's: its checkpoint, logs, and
-# any tree files that are not named after its log.
+# Every file that a job may write to, or that names a job which would.
 .FilesToLock <- function(mcmc, logFilePaths, treeFilePaths) {
-  ownTrees <- !is.null(mcmc$treeFile) && !is.null(mcmc$logFile) &&
-    mcmc$treeFile == paste0(.LogBase(mcmc$logFile), "_trees.nwk")
-  c(mcmc$checkpointFile, logFilePaths, if (!ownTrees) treeFilePaths)
+  ckpFile <- .JobCkp(mcmc)
+  isParallel <- mcmc$nRuns > 1L && isTRUE(mcmc$nCore > 1L)
+  c(ckpFile, if (isParallel) .CkpFilePaths(ckpFile, mcmc$nRuns),
+    logFilePaths, treeFilePaths)
 }

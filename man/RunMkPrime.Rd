@@ -157,12 +157,12 @@ times out, and set \code{logFile} to a path on the local node's filesystem.
 \section{Locks}{
 
 
-While a job runs, a folder such as \code{run.log.lock} beside each named log and
-checkpoint keeps other processes from writing to it. One left by a process
-that was killed is replaced, with a message, by the next call on the same
-computer. Another computer cannot tell whether that process has ended, so a
-cluster job requeued on another node stops with an error that names the
-folders to delete.
+While a job runs, a folder such as \code{run.log.lock} beside each log, tree file
+and checkpoint that it was asked to write keeps other processes from writing
+to that file. One left by a process that was killed is replaced, with a
+message, by the next call on the same computer. Another computer cannot tell
+whether that process has ended, so a cluster job requeued on another node
+stops with an error that names the folders to delete.
 }
 
 \seealso{

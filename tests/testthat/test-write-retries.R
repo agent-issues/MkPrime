@@ -83,9 +83,41 @@ test_that(".AppendText writes the rest of what an attempt began (#658)", {
                "Could not write to")
   expect_identical(readBin(tf, "raw", 100), want)
 
-  new <- withr::local_tempfile()
-  .AppendText("a\n", new)
-  expect_identical(readLines(new), "a")
+  # Another program has replaced the file.
+  Replace <- function(bytes, file) writeLines("x", file)
+  expect_error(.AppendText(text, tf, waits = c(0, 0), Write = Replace),
+               "Could not write to")
+  expect_identical(readLines(tf), "x")
+})
+
+test_that(".AppendText waits while a file is out of reach (#658)", {
+  dir <- withr::local_tempdir()
+  tf <- file.path(dir, "run.log")
+  away <- file.path(dir, "away")
+  writeBin(charToRaw("start\n"), tf)
+  text <- "one\ntwo\n"
+  # Lost before the first attempt, and found before the second.
+  file.rename(tf, away)
+  waited <- 0L
+  local_mocked_bindings(Sys.sleep = function(time) {
+    waited <<- waited + 1L
+    if (waited == 3L) file.rename(away, tf)
+  }, .package = "base")
+  .AppendText(text, tf, waits = rep(0, 4))
+  expect_identical(readLines(tf), c("start", "one", "two"))
+
+  # Lost as soon as it is written to.
+  waited <- 0L
+  .AppendText("three\n", tf, waits = rep(0, 4),
+              Write = function(bytes, file) {
+                .AppendBytes(bytes, file)
+                file.rename(tf, away)
+              })
+  expect_identical(readLines(tf), c("start", "one", "two", "three"))
+
+  unlink(tf)
+  expect_error(.AppendText(text, tf, waits = 0), "Could not write to")
+  expect_false(file.exists(tf))
 })
 
 test_that("a run waits for a log or tree file that is locked (#658)", {
