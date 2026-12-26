@@ -1123,6 +1123,7 @@ List get_mcmc_state(SEXP statePtr) {
     _["diagNniPartial"] = s->diagNniPartialCount,
     _["diagBsPartial"]  = s->diagBsPartialCount,
     _["diagSelectivePop"] = s->nodeCL.diagSelectivePopCount,
+    _["gibbsWsStride"]  = s->gibbsWs.strideMax,
     // Partition-API extras (zero-length / scalar defaults on legacy state).
     _["usePartitioned"]     = s->usePartitioned,
     _["classRateLogSd"]     = clone(s->classRateLogSd),
@@ -4507,16 +4508,7 @@ void compute_per_kprime_log_lik(
     if (nEff < kMaxKprimeCand) partKoMax[pi] = nEff;
   }
 
-  // Ensure Gibbs workspace is large enough for the worst-case stride.
-  // M-172: stride is nUniq × k (not nChar × k) — savings proportional to redundancy.
-  int maxNode = 2 * data->nTip - 1;
-  int gibbsMaxStride = 0;
-  for (auto& tp : transParts) {
-    int s = tp.nUniq * (tp.kObs + kMaxKprimeCand);
-    if (s > gibbsMaxStride) gibbsMaxStride = s;
-  }
-  if (!state->gibbsWs.fits(maxNode, gibbsMaxStride))
-    state->gibbsWs.allocate(maxNode, gibbsMaxStride);
+  const int maxNode = 2 * data->nTip - 1;
 
   // Beta-Geometric: log P(u | α, β) on u = k' - 2, up to the shared
   // normaliser, over every partition's candidates:
@@ -4711,11 +4703,14 @@ void compute_per_kprime_log_lik(
       // JC-COLLAPSE: when ko >= 2 and not Het, run the lumped-state kernel at
       // kEff = kObs + 1; pruning cost scales as kEff/k (~k/3 for typical
       // kObs=2). Het is deferred — JC lumpability holds only under equal
-      // stationary frequencies within the lumped class. The workspace stride
-      // gibbsMaxStride is already worst-case (nUniq*(kObs+kMaxKprimeCand)) so the
-      // collapsed kernel always fits without reallocation.
+      // stationary frequencies within the lumped class.
       const bool useCollapse = (!useHet) && (ko >= 2);
       int neededStride = nAct * (useCollapse ? (tp.kObs + 1) : k);
+      // The kernels keep nothing in the workspace between calls, so it grows
+      // to the widest call made: nUniq × (kObs + 1) unless qHeterogeneity,
+      // which cannot collapse, takes it further.
+      if (!state->gibbsWs.fits(maxNode, neededStride))
+        state->gibbsWs.allocate(maxNode, neededStride);
       if (nAct == tp.nUniq) {
         // All unique patterns active — use uniqueTipStates directly
         if (useHet) {
