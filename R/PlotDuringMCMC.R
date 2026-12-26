@@ -744,6 +744,9 @@ MkpWatchLog <- function(logFiles,
 #' @family posterior logs
 #' @export
 MkLogPaths <- function(logFile, nRuns) {
+  if (grepl(".", basename(logFile), fixed = TRUE)) {
+    logFile <- .LogName(logFile)
+  }
   .LogFilePaths(logFile, as.integer(nRuns))
 }
 

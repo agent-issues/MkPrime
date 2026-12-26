@@ -14,10 +14,10 @@ MkPrimeRecover(logFile = NULL, checkpointFile = NULL)
 file path is also accepted.}
 
 \item{checkpointFile}{Character.  Path to the \code{.ckp} checkpoint file.
-If \code{NULL} (default), derived from \code{logFile} by replacing the
-extension with \code{.ckp}.  The checkpoint supplies \code{model} and \code{mcmc}
-metadata; recovery still works without it, but the returned object
-will have less metadata.}
+If \code{NULL} (default), the checkpoint named after \code{logFile} is used,
+if it lists the logs being read.  The checkpoint supplies \code{model} and
+\code{mcmc} metadata; recovery still works without it, but the returned
+object will have less metadata.}
 }
 \value{
 An \link{MkPosterior} object containing the partial samples, or

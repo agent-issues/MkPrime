@@ -23,6 +23,116 @@
 }
 
 
+# Every log is named `<base>.log`, and its job's other files after `<base>`,
+# so that jobs with different logs share no file. Were any other extension
+# dropped, "beta0.5" and "beta0.7" would both give "beta0.ckp".
+.LogName <- function(logFile) {
+  if (endsWith(logFile, ".log")) logFile else paste0(logFile, ".log")
+}
+
+.LogBase <- function(logFile) sub("\\.log$", "", logFile)
+
+
+# The log, tree and checkpoint files of the job that `logFile` names.
+# Earlier versions wrote a log to any name with a dot in it as it stood, and
+# dropped its last extension to name the other files. A job that has a
+# checkpoint under those names keeps them, so that it can be resumed.
+.JobFiles <- function(logFile, checkpointFile = NULL, treeFile = NULL,
+                      nRuns = 1L) {
+  base <- .LogBase(logFile)
+  files <- list(log = .LogName(logFile), tree = paste0(base, "_trees.nwk"),
+                ckp = paste0(base, ".ckp"))
+  old <- list(log = logFile, tree = .OldName(logFile, "_trees.nwk"),
+              ckp = .OldName(logFile, ".ckp"))
+  started <- file.exists(files$ckp) &&
+    .CkpLog(files$ckp) %in% c(NA, .FileKey(files$log))
+  if (files$log != logFile && old$ckp != logFile && !started &&
+      !identical(checkpointFile, FALSE)) {
+    ckpFile <- checkpointFile %||% old$ckp
+    # A resume can rebuild an unreadable checkpoint from those of each run.
+    ckpFiles <- c(ckpFile, .CkpFilePaths(ckpFile, max(2L, nRuns)))
+    if (file.exists(ckpFile) &&
+        .FileKey(logFile) %in% vapply(ckpFiles, .CkpLog, character(1))) {
+      .AlertInfo("Using the file names an earlier version of MkPrime gave \\
+                  this job: log {.file {old$log}}, checkpoint \\
+                  {.file {ckpFile}}.")
+      return(old)
+    }
+    if (any(.IsFile(c(logFile, .LogFilePaths(logFile, 2L))))) {
+      cli::cli_warn(c(
+        "Not continuing the log {.file {logFile}}, which an earlier version \\
+         of MkPrime wrote.",
+        "x" = "Found no checkpoint of its job at {.file {ckpFile}}.",
+        "i" = "This job will write to {.file {files$log}}."
+      ))
+    }
+  }
+  .RefuseSharedFiles(files, checkpointFile, treeFile, nRuns)
+  # Return:
+  files
+}
+
+
+# Stop if the checkpoints beside a job's files show that any is another job's:
+# `rep.log` with two runs writes the `rep_1.log` of a job so named, and
+# earlier versions gave `beta0.5` the checkpoint of `beta0.log`.
+.RefuseSharedFiles <- function(files, checkpointFile, treeFile, nRuns) {
+  logs <- .LogFilePaths(files$log, nRuns)
+  writes <- .FileKey(c(
+    logs,
+    if (is.null(checkpointFile) || identical(checkpointFile, FALSE)) {
+      c(files$ckp, .CkpFilePaths(files$ckp, nRuns))
+    },
+    if (is.null(treeFile)) .TreeFilePaths(files$tree, nRuns)
+  ))
+  bases <- .LogBase(c(files$log, logs))
+  for (f in unique(paste0(c(bases, sub("_\\d+$", "", bases)), ".ckp"))) {
+    if (.CkpLog(f) %in% c(NA, .FileKey(files$log))) next
+    ckp <- .ReadCkp(f)
+    taken <- c(f, ckp$logFilePaths, ckp$treeFilePaths)
+    taken <- unique(taken[.FileKey(taken) %in% writes])
+    if (length(taken)) {
+      cli::cli_abort(c(
+        "{.arg logFile} {.file {files$log}} would overwrite another job's \\
+         files.",
+        "x" = "{.file {taken}} belong{?s/} to the job that logs to \\
+               {.file {ckp$mcmc$logFile}}.",
+        "i" = "Choose another {.arg logFile}, or first move that job's files \\
+               elsewhere."
+      ))
+    }
+  }
+}
+
+
+# The name of the log that a checkpoint's job was given; `NA` if none can be
+# read.
+.CkpLog <- function(ckpFile) {
+  logFile <- .ReadCkp(ckpFile)$mcmc$logFile
+  if (is.null(logFile)) NA_character_ else .FileKey(logFile)
+}
+
+# `logFile` with its last extension, whatever it is, replaced by `suffix`;
+# unchanged if it has none.
+.OldName <- function(logFile, suffix) sub("\\.[^./\\\\]+$", suffix, logFile)
+
+.IsFile <- function(path) file.exists(path) & !dir.exists(path)
+
+# A file's name without its directory, for comparison with the names that a
+# checkpoint recorded, perhaps on another system.
+.FileKey <- function(path) {
+  key <- basename(.ForwardSlashes(as.character(path)))
+  if (.Platform$OS.type == "windows") tolower(key) else key
+}
+
+# A checkpoint's contents, or `NULL` if it cannot be read.
+.ReadCkp <- function(ckpFile) {
+  if (!.IsFile(ckpFile)) return(NULL)
+  tryCatch(as.list(suppressWarnings(readRDS(ckpFile))),
+           error = function(e) NULL)
+}
+
+
 # Resolve log file paths for nRuns runs.
 # Single run: path unchanged.  Multiple runs: "base.log" → "base_1.log", ...
 # @keywords internal
@@ -224,18 +334,18 @@
         "Rewinding {.file {treeFile}}: discarding {nAvail} post-checkpoint tree{?s}."
       )
     }
-    writeLines(character(0), treeFile)
+    if (length(lines)) .ReplaceFile(treeFile, character(0))
   } else if (nAvail > nTrees) {
     # Post-checkpoint trees written before SIGKILL: drop them.
     nDropped <- nAvail - nTrees
     .AlertInfo(
       "Rewinding {.file {treeFile}}: discarding {nDropped} post-checkpoint tree{?s}."
     )
-    writeLines(lines[treeIdx[seq_len(nTrees)]], treeFile)
+    .ReplaceFile(treeFile, lines[treeIdx[seq_len(nTrees)]])
   } else if (nAvail == nTrees && length(lines) > nAvail) {
     # File has the expected number of valid trees but also trailing junk
     # (typically a torn final write).  Rewrite so the file is clean.
-    writeLines(lines[treeIdx], treeFile)
+    .ReplaceFile(treeFile, lines[treeIdx])
   } else if (nAvail < nTrees) {
     # Desync: the chain's checkpoint thinks there are more trees on disk than
     # actually exist.  The user's instruction is explicit -- "never end up
@@ -288,49 +398,90 @@
 }
 
 
+# Replace the contents of `file` with `content`: lines, or raw bytes. The new
+# version is complete on disk before it takes the old one's place, so a
+# process killed at any point leaves one or the other.
+.ReplaceFile <- function(file, content) {
+  # Renaming over a symbolic link would replace the link, not its target.
+  file <- normalizePath(file, "/")
+  tmpFile <- paste0(file, ".tmp")
+  # A full disk need not raise an error, so check the size.
+  written <- tryCatch(suppressWarnings({
+    if (is.raw(content)) {
+      size <- length(content)
+      writeBin(content, tmpFile)
+    } else {
+      size <- sum(nchar(content, "bytes") + 1)
+      con <- file(tmpFile, "wb")
+      tryCatch(writeLines(content, con, useBytes = TRUE),
+               finally = close(con))
+    }
+    file.size(tmpFile) == size
+  }), error = function(e) FALSE)
+  # On Windows a program that is reading the file, perhaps only for a moment,
+  # blocks the rename.
+  for (wait in if (written) c(0, 0.1, 0.5, 1)) {
+    Sys.sleep(wait)
+    if (suppressWarnings(file.rename(tmpFile, file))) return(invisible())
+  }
+  unlink(tmpFile)
+  cli::cli_abort(c(
+    "Could not replace {.file {file}}, which is unchanged.",
+    "i" = "Check that its directory can be written to and has space, and \\
+           that no other program has the file open."
+  ))
+}
+
+
+.WarnTornRow <- function(file, torn) {
+  cli::cli_warn(c(
+    "Dropped an incomplete final row ({torn} byte{?s}) from {.file {file}}.",
+    "i" = "The write was interrupted, e.g. by a job time limit."
+  ))
+}
+
 # Remove an incomplete final row, so that the next append starts a new line
 # rather than extending the torn one.
 .DropTornRow <- function(file) {
   torn <- .TornTailBytes(file)
   if (torn > 0) {
-    keep <- file.size(file) - torn
-    writeBin(readBin(file, "raw", keep), file)
-    cli::cli_warn(c(
-      "Dropped an incomplete final row ({torn} byte{?s}) from {.file {file}}.",
-      "i" = "The write was interrupted, e.g. by a job time limit."
-    ))
+    .ReplaceFile(file, readBin(file, "raw", file.size(file) - torn))
+    .WarnTornRow(file, torn)
   }
   invisible(torn)
 }
 
 
 # Truncate a log file to exactly nDataRows data lines (plus header).
-# Used on resume to discard samples written after the last checkpoint.
+# Used on resume to discard samples written after the last checkpoint. A log
+# with fewer has lost samples the checkpoint counts, and is left as it is.
 # @keywords internal
 .TruncateLogToN <- function(logFile, nDataRows) {
-  .DropTornRow(logFile)
+  torn <- .TornTailBytes(logFile)
   lines <- readLines(logFile, warn = FALSE)
-  # Separate header/comment lines from data rows.
+  if (torn > 0) lines <- lines[-length(lines)]
   # Move-weight log entries start with "#"; the header starts with "Sample".
   isData <- !startsWith(lines, "#") & !startsWith(lines, "Sample\t")
-  dataIdx <- which(isData)
-  nData <- length(dataIdx)
+  nData <- sum(isData)
 
-  if (nData > nDataRows) {
-    # Keep header + comments + first nDataRows data lines
-    keepIdx <- c(which(!isData), dataIdx[seq_len(nDataRows)])
-    keepIdx <- sort(keepIdx)
-    nDropped <- nData - nDataRows
-    .AlertInfo(
-      "Rewinding {.file {logFile}}: discarding {nDropped} post-checkpoint sample{?s}."
-    )
-    writeLines(lines[keepIdx], logFile)
-  } else if (nData < nDataRows) {
-    cli::cli_warn(c(
-      "Log file {.file {logFile}} has fewer rows than expected.",
-      "i" = "Found {nData} data row{?s}, checkpoint recorded {nDataRows}."
+  if (nData < nDataRows) {
+    cli::cli_abort(c(
+      "Log file {.file {logFile}} has lost samples.",
+      "x" = "Found {nData} row{?s}, but the checkpoint recorded {nDataRows}.",
+      "i" = "Restore the file. Or, to continue from the checkpoint without \\
+             its earlier samples, move the file elsewhere."
     ))
   }
+  nDropped <- nData - nDataRows
+  if (nDropped > 0) {
+    .AlertInfo("Rewinding {.file {logFile}}: discarding {nDropped} \\
+                post-checkpoint sample{?s}.")
+  }
+  if (torn > 0 || nDropped > 0) {
+    .ReplaceFile(logFile, lines[!isData | cumsum(isData) <= nDataRows])
+  }
+  if (torn > 0) .WarnTornRow(logFile, torn)
+  invisible()
 }
 
 
@@ -351,10 +502,10 @@
 #'   `hyoliths_2.log`, etc. are discovered automatically.  A single
 #'   file path is also accepted.
 #' @param checkpointFile Character.  Path to the `.ckp` checkpoint file.
-#'   If `NULL` (default), derived from `logFile` by replacing the
-#'   extension with `.ckp`.  The checkpoint supplies `model` and `mcmc`
-#'   metadata; recovery still works without it, but the returned object
-#'   will have less metadata.
+#'   If `NULL` (default), the checkpoint named after `logFile` is used,
+#'   if it lists the logs being read.  The checkpoint supplies `model` and
+#'   `mcmc` metadata; recovery still works without it, but the returned
+#'   object will have less metadata.
 #'
 #' @return An [MkPosterior] object containing the partial samples, or
 #'   `NULL` (with a message) if no data is available.
@@ -369,24 +520,40 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
     logPaths <- if (length(logFile) > 1L) {
       logFile[file.exists(logFile)]
     } else {
-      .DiscoverLogFiles(logFile)
+      .DiscoverLogFiles(logFile, checkpointFile)
     }
     if (!length(logPaths)) {
       .AlertDanger("No log files found for {.file {logFile}}.")
       return(invisible(NULL))
     }
 
-    samples <- tryCatch(
-      ReadMkLog(logPaths),
-      error = function(e) {
-        .AlertDanger(
-          "Failed to read log file{?s}: {conditionMessage(e)}"
-        )
-        return(NULL)
-      }
-    )
+    # Try to load metadata from checkpoint
+    ckpFile <- checkpointFile %||% .DerivedCkpFile(logPaths[1], function(f) {
+      ckp <- .ReadCkp(f)
+      !is.null(ckp) && !anyNA(.CkpRunIndex(ckp, logPaths))
+    })
+    ckp <- .ReadCkp(ckpFile)
+    if (is.null(checkpointFile) && anyNA(.CkpRunIndex(ckp, logPaths))) {
+      ckp <- NULL
+    }
+    model <- ckp$model
+    mcmc  <- ckp$mcmc
+    if (length(logFile) == 1L) .NoteOtherLogs(logFile, logPaths, ckp)
 
-    if (is.null(samples) || nrow(samples) == 0L) {
+    # Pair each log with its trees and thin before dropping any run.
+    treeFiles <- .RecoveredTreeFiles(logPaths, ckp, ckpFile)
+    runThins <- .RecoveredThins(ckp$runs[.CkpRunIndex(ckp, logPaths)], mcmc,
+                                length(logPaths))
+    runSamples <- .ReadRunLogs(logPaths)
+    read <- !vapply(runSamples, is.null, logical(1))
+    logPaths <- logPaths[read]
+    treeFiles <- treeFiles[read]
+    runThins <- runThins[read]
+    runSamples <- runSamples[read]
+
+    samples <- .PoolSamples(runSamples)
+    if (is.null(samples)) return(invisible(NULL))
+    if (nrow(samples) == 0L) {
       nLP <- length(logPaths)
       .AlertWarning(
         "Log {cli::qty(nLP)}file{?s} contain{?s/} no samples \\
@@ -395,31 +562,8 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
       return(invisible(NULL))
     }
 
-    # Try to load metadata from checkpoint
-    ckpFile <- checkpointFile %||% .DerivedCkpFile(logPaths[1])
-    ckp <- NULL
-    if (file.exists(ckpFile)) {
-      ckp <- tryCatch(readRDS(ckpFile), error = function(e) NULL)
-    }
-
-    model <- ckp$model
-    mcmc  <- ckp$mcmc
-
-    # Trees: prefer the checkpoint's record of where they went; otherwise
-    # derive the paths as MkPrimeMCMC() and .TreeFilePaths() would, relative
-    # to the log files rather than the run's working directory.
-    treeFiles <- ckp$treeFilePaths
-    if (is.null(treeFiles) || !all(file.exists(treeFiles))) {
-      treeBase <- if (length(logPaths) > 1L) {
-        sub("(_\\d+)?\\.[^.]+$", "_trees.nwk", logPaths[1])
-      } else {
-        sub("\\.[^.]+$", "_trees.nwk", logPaths)
-      }
-      treeFiles <- .TreeFilePaths(treeBase, length(logPaths))
-    }
     runTrees <- lapply(treeFiles, .ReadTreeFile, mcmc$tipLabels)
     trees <- unlist(runTrees, recursive = FALSE) %||% list()
-    runThins <- .RecoveredThins(ckp$runs, mcmc, length(logPaths))
 
     result <- MkPosterior(
       samples    = samples,
@@ -435,7 +579,7 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
     result$nSamples    <- nrow(samples)
     result$stop_reason <- "recovered"
     result$logFile     <- logPaths
-    result <- .AddRecoveredRuns(result, logPaths, runTrees, runThins)
+    result <- .AddRecoveredRuns(result, runSamples, runTrees, runThins)
 
     .AlertSuccess(
       "Recovered {nrow(samples)} sample{?s} from \\
@@ -493,17 +637,18 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
   runThins <- .RecoveredThins(ckp$runs, rec$mcmc, nFiles)[!missing]
 
   # Read samples
-  samples <- tryCatch(
-    ReadMkLog(rec$logFiles),
-    error = function(e) {
-      .AlertDanger(
-        "Failed to read log file{?s}: {conditionMessage(e)}"
-      )
-      return(NULL)
-    }
-  )
+  runSamples <- .ReadRunLogs(rec$logFiles)
+  read <- !vapply(runSamples, is.null, logical(1))
+  # A log that holds something we cannot read is kept, for the user to repair.
+  tempFiles <- setdiff(tempFiles,
+                       rec$logFiles[!read & file.size(rec$logFiles) > 0])
+  runTrees <- runTrees[read]
+  runThins <- runThins[read]
+  runSamples <- runSamples[read]
 
-  if (is.null(samples) || nrow(samples) == 0L) {
+  samples <- .PoolSamples(runSamples)
+  if (is.null(samples)) return(invisible(NULL))
+  if (nrow(samples) == 0L) {
     .AlertWarning(
       "Log {cli::qty(length(rec$logFiles))}file{?s} contain{?s/} no samples \\
        (run may have been interrupted before any were flushed)."
@@ -526,7 +671,7 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
   result$partial    <- TRUE
   result$nSamples   <- nrow(samples)
   result$stop_reason <- "interrupted"
-  result <- .AddRecoveredRuns(result, rec$logFiles, runTrees, runThins)
+  result <- .AddRecoveredRuns(result, runSamples, runTrees, runThins)
 
   # A log the user named, or one a checkpoint still needs, is not ours to delete.
   if (isTRUE(rec$isTempLog)) .CleanupTempLogs(tempFiles)
@@ -538,13 +683,130 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
 }
 
 
-# The checkpoint for a log: `x.ckp` for `x.log` or `x_1.log`, and also for the
+# The checkpoint for a log: the first to satisfy `Is` among `x.ckp` for
+# `x.log`; `x_1.ckp` and `x.ckp` for `x_1.log`; and `x.ckp` for the
 # `x_mkp_run.log` or `x_mkp_run_1.log` that RunMkPrime() writes beside a
 # checkpoint the user named.
-.DerivedCkpFile <- function(logPath) {
-  beside <- sub("_mkp_run(_\\d+)?\\.log$", ".ckp", logPath)
-  if (beside != logPath && file.exists(beside)) return(beside)
-  sub("(_\\d+)?\\.[^.]+$", ".ckp", logPath)
+.DerivedCkpFile <- function(logPath, Is = file.exists) {
+  base <- .LogBase(logPath)
+  job <- paste0(sub("_\\d+$", "", base), ".ckp")
+  options <- c(
+    sub("_mkp_run(_\\d+)?$", ".ckp", base),
+    paste0(base, ".ckp"),
+    job,
+    if (base == logPath) {
+      .OldName(c(logPath, sub("_\\d+(\\.[^.]+)$", "\\1", logPath)), ".ckp")
+    }
+  )
+  # Return:
+  Find(Is, options[endsWith(options, ".ckp")]) %||% job
+}
+
+
+# Each log's position among a checkpoint's runs; `NA` if it is not listed, or
+# if logs of one name from several directories leave it unclear which is. A
+# checkpoint that lists no logs has only its name to go by.
+.CkpRunIndex <- function(ckp, logPaths) {
+  if (is.null(ckp$logFilePaths)) return(seq_along(logPaths))
+  run <- match(.FileKey(logPaths), .FileKey(ckp$logFilePaths))
+  run[run %in% run[duplicated(run)]] <- NA
+  run
+}
+
+
+# The file holding the trees that go with each log; "" where there is none.
+# A checkpoint records where its job wrote. A log found elsewhere is from a
+# copy of the job, or one that has moved, and so must its trees be: those at
+# the recorded place may belong to a run that has gone further.
+.RecoveredTreeFiles <- function(logPaths, ckp, ckpFile) {
+  run <- .CkpRunIndex(ckp, logPaths)
+  if (is.null(ckp$mcmc) || anyNA(run)) {
+    return(vapply(logPaths, .DerivedTreeFile, character(1),
+                  isRun = length(logPaths) > 1L, USE.NAMES = FALSE))
+  }
+  logs <- ckp$logFilePaths %||% logPaths
+  trees <- ckp$treeFilePaths %||%
+    .TreeFilePaths(ckp$mcmc$treeFile, length(logs))
+  if (is.null(trees)) return(character(length(logPaths)))
+
+  runDir <- .RunDirectory(ckp$mcmc$checkpointFile, ckpFile)
+  Recorded <- function(path) .ForwardSlashes(.AbsolutePath(path, runDir))
+  logs <- Recorded(logs)[run]
+  trees <- Recorded(trees)[run]
+  # Where a file went if it was copied along with the checkpoint.
+  WithCkp <- function(path) {
+    if (is.null(ckp$mcmc$checkpointFile)) return(path)
+    .RebasePath(path, dirname(Recorded(ckp$mcmc$checkpointFile)),
+                dirname(.AbsolutePath(ckpFile)))
+  }
+  found <- trees
+  for (i in which(!.SamePath(logs, logPaths))) {
+    beside <- c(
+      .RebasePath(trees[i], dirname(logs[i]),
+                  dirname(.AbsolutePath(logPaths[i]))),
+      if (.SamePath(WithCkp(logs[i]), logPaths[i])) WithCkp(trees[i])
+    )
+    own <- file.exists(beside) & !.SamePath(beside, trees[i])
+    found[i] <- c(beside[own], "")[1]
+  }
+  lost <- !nzchar(found)
+  if (any(lost)) {
+    cli::cli_warn(c(
+      "Recovering {.file {logPaths[lost]}} without trees.",
+      "x" = "Found no copy of {.file {trees[lost]}} beside \\
+             {cli::qty(sum(lost))}{?it/them}."
+    ))
+  }
+  # Return:
+  found
+}
+
+
+# The tree file that goes with a log, going by its name alone: for `x_1.log`,
+# `x_trees_1.nwk` if it is one run of the job `x`, or `x_1_trees.nwk`.
+.DerivedTreeFile <- function(logPath, isRun) {
+  base <- .LogBase(logPath)
+  options <- c(paste0(base, "_trees.nwk"),
+               if (grepl("_\\d+$", base)) {
+                 sub("_(\\d+)$", "_trees_\\1.nwk", base)
+               })
+  if (isRun) options <- rev(options)
+  found <- options[file.exists(options)]
+  if (length(found)) return(found[1])
+
+  # Earlier versions could give two jobs the same tree file.
+  old <- c(.OldName(logPath, "_trees.nwk"),
+           sub("_(\\d+)\\.[^.]+$", "_trees_\\1.nwk", logPath))
+  old <- old[base == logPath & old != logPath & file.exists(old)]
+  if (length(old)) {
+    cli::cli_warn(c(
+      "Recovering {.file {logPath}} without trees.",
+      "x" = "Without its checkpoint, {.file {old}} cannot be told from \\
+             another job's trees."
+    ))
+  }
+  # Return:
+  ""
+}
+
+
+# Each log's samples; `NULL`, with a warning, for one that cannot be read.
+.ReadRunLogs <- function(logPaths) {
+  lapply(logPaths, function(f) {
+    tryCatch(ReadMkLog(f), error = function(e) {
+      cli::cli_warn(c("Could not read log file {.file {f}}.",
+                      "x" = "{conditionMessage(e)}"))
+      NULL
+    })
+  })
+}
+
+
+.PoolSamples <- function(runSamples) {
+  tryCatch(do.call(rbind, runSamples), error = function(e) {
+    .AlertDanger("Failed to read log files as one job: {conditionMessage(e)}")
+    NULL
+  })
 }
 
 
@@ -560,14 +822,12 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
 
 
 # Per-run thin metadata and, for more than one run with samples, `per_run`.
-.AddRecoveredRuns <- function(result, logPaths, runTrees, runThins) {
+.AddRecoveredRuns <- function(result, runSamples, runTrees, runThins) {
   result$thin     <- runThins[[1]]$thin
   result$treeThin <- runThins[[1]]$treeThin
-  if (length(logPaths) < 2L) return(result)
-  perRun <- lapply(seq_along(logPaths), function(i) {
-    s <- tryCatch(ReadMkLog(logPaths[i]), error = function(e) {
-      matrix(numeric(0), nrow = 0, ncol = ncol(result$samples))
-    })
+  if (length(runSamples) < 2L) return(result)
+  perRun <- lapply(seq_along(runSamples), function(i) {
+    s <- runSamples[[i]]
     c(list(samples = s, trees = runTrees[[i]] %||% list(),
            acceptance = numeric(0), saved_idx = nrow(s)),
       runThins[[i]])
@@ -655,37 +915,67 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
 }
 
 
-#' Discover per-run log files from a base log path
-#'
-#' Tries the `_N.log` multi-run naming convention first, then falls back
-#' to the exact path.  Returns `NULL` if no files are found.
-#' @keywords internal
-.DiscoverLogFiles <- function(logFile) {
-  # Try multi-run pattern: base_1.ext, base_2.ext, ...
-  ext  <- tools::file_ext(logFile)
-  base <- tools::file_path_sans_ext(logFile)
-  first <- if (nzchar(ext)) paste0(base, "_1.", ext) else paste0(base, "_1")
+# The logs that `logFile` could name, by group: that file, as given or with
+# the `.log` that MkPrimeMCMC() adds, then the numbered logs of up to `nRuns`
+# runs.
+.LogsNamed <- function(logFile, nRuns = 1L) {
+  lapply(unique(c(logFile, .LogName(logFile))), function(f) {
+    c(f, .LogFilePaths(f, max(2L, nRuns)))
+  })
+}
 
-  if (file.exists(first)) {
-    paths <- first
-    n <- 2L
-    repeat {
-      nxt <- if (nzchar(ext)) {
-        paste0(base, "_", n, ".", ext)
-      } else {
-        paste0(base, "_", n)
-      }
-      if (!file.exists(nxt)) break
-      paths <- c(paths, nxt)
-      n <- n + 1L
-    }
-    return(paths)
+
+#' Discover the log files of the job named by a base log path
+#'
+#' Prefers the logs that the job's checkpoint lists, then the exact path, then
+#' the `_N.log` multi-run naming convention.  Returns `NULL` if no files are
+#' found.
+#' @keywords internal
+.DiscoverLogFiles <- function(logFile, checkpointFile = NULL) {
+  Listed <- function(ckpFile) {
+    ckp <- .ReadCkp(ckpFile)
+    nRuns <- max(length(ckp$logFilePaths), ckp$mcmc$nRuns)
+    logs <- unlist(.LogsNamed(logFile, nRuns))
+    logs[.FileKey(logs) %in% .FileKey(ckp$logFilePaths) & .IsFile(logs)]
+  }
+  for (name in unique(c(logFile, .LogName(logFile)))) {
+    logs <- Listed(checkpointFile %||% .DerivedCkpFile(name, function(f) {
+      length(Listed(f)) > 0L
+    }))
+    if (length(logs)) return(logs)
   }
 
-  # Fall back to exact file
-  if (file.exists(logFile)) return(logFile)
-
+  for (logs in .LogsNamed(logFile)) {
+    if (.IsFile(logs[1])) return(logs[1])
+    nRuns <- 2L
+    while (.IsFile(.LogFilePaths(logs[1], nRuns)[nRuns])) nRuns <- nRuns + 1L
+    numbered <- .LogFilePaths(logs[1], nRuns)
+    numbered <- numbered[.IsFile(numbered)]
+    if (length(numbered)) return(numbered)
+  }
   NULL
+}
+
+
+# Say which logs of the same name are being passed over, and which of the
+# job's are lost.
+.NoteOtherLogs <- function(logFile, logPaths, ckp) {
+  key <- .FileKey(logPaths)
+  lost <- ckp$logFilePaths[!.FileKey(ckp$logFilePaths) %in% key]
+  if (length(lost) && !any(.FileKey(c(logFile, .LogName(logFile))) %in% key)) {
+    cli::cli_warn(c(
+      "Recovering only {length(logPaths)} of the job's \\
+       {length(ckp$logFilePaths)} runs.",
+      "x" = "Cannot find {.file {basename(lost)}} beside \\
+             {.file {logPaths[1]}}."
+    ))
+  }
+  logs <- unlist(.LogsNamed(logFile))
+  others <- setdiff(logs[.IsFile(logs)], logPaths)
+  if (length(others)) {
+    .AlertInfo("Reading {.file {logPaths}}, not {.file {others}}. To read \\
+                other files, list them in {.arg logFile}.")
+  }
 }
 
 
