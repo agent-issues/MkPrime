@@ -6409,6 +6409,9 @@ static bool do_move_impl(McmcData* data, McmcState* state,
       propEdgeLen[i] = state->treeLength * evalRelBr[i];
     newPC = state->partLogLik;
     const double classRateNorm = state_class_rate_norm(*data, *state);
+    // A class's sigma reaches only its own partitions, but one linked sigma
+    // serves them all (#618).
+    const bool oneClass = moveType == 31 && state->classRateLogSd.size() > 1;
     switch (moveType) {
       case 1: {
         // rate_loss: enters mkn stationary frequencies + Q-matrix; only
@@ -6444,8 +6447,10 @@ static bool do_move_impl(McmcData* data, McmcState* state,
         ClWorkspace* wsPtr = state->clWs.ready() ? &state->clWs : nullptr;
         newLogLik = 0.0;
         for (int pi = 0; pi < nParts; ++pi) {
-          newPC[pi] = partition_loglik(*data, *state, pi,
-            evalParent, evalChild, propEdgeLen, wsPtr, classRateNorm);
+          if (!oneClass || data->parts[pi].classIdx - 1 == classIdx31) {
+            newPC[pi] = partition_loglik(*data, *state, pi,
+              evalParent, evalChild, propEdgeLen, wsPtr, classRateNorm);
+          }
           newLogLik += newPC[pi];
         }
         break;

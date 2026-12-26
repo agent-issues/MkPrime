@@ -2,7 +2,7 @@
 # candidate cap. Not skipped under memcheck: a workspace that is too small is an
 # out-of-bounds write.
 
-.WorkspaceChain <- function(marginal = FALSE, p = 0.05, ...) {
+.WorkspaceChain <- function(marginal = FALSE, p = 0.3, ...) {
   tips <- paste0("t", 1:12)
   set.seed(571L)
   tree <- Preorder(ape::rtree(12L, rooted = FALSE, tip.label = tips))
