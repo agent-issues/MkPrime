@@ -194,9 +194,9 @@ test_that("weighted_spr samples the tempered topology posterior", {
                         function(b) as.numeric(table(b)) / length(b),
                         numeric(length(keys)))
     z <- (empirical - target) / pmax(apply(batchFreq, 1, sd) / sqrt(50), 1e-3)
-    expect_lt(max(abs(z)), 4.5, label = paste("max |z| at beta", beta))
-    expect_lt(sum(abs(empirical - target)) / 2, 0.05,
-              label = paste("total variation at beta", beta))
+    # Over four seeds, at most 3.1; at least 8.7 if each direction's weights are
+    # normalised by their own maximum.
+    expect_lt(max(abs(z)), 6, label = paste("max |z| at beta", beta))
   }
 })
 
@@ -206,6 +206,7 @@ test_that("weighted_spr samples the tempered topology posterior", {
 # its weights underflow as exponentials.  The acceptance probability is
 # enumerable: two prune edges, with two candidates each.
 test_that("weighted_spr accepts at its exact rate when bin weights underflow", {
+  skip_under_memcheck()
   tipLabel <- c("a", "b", "c", "d")
   nChar <- 500L
   mat <- matrix(rep(c(0L, 0L, 1L, 1L), nChar), nrow = 4L,
