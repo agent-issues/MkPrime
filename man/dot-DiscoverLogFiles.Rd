@@ -2,12 +2,13 @@
 % Please edit documentation in R/streaming.R
 \name{.DiscoverLogFiles}
 \alias{.DiscoverLogFiles}
-\title{Discover per-run log files from a base log path}
+\title{Discover the log files of the job named by a base log path}
 \usage{
-.DiscoverLogFiles(logFile)
+.DiscoverLogFiles(logFile, checkpointFile = NULL)
 }
 \description{
-Tries the \verb{_N.log} multi-run naming convention first, then falls back
-to the exact path.  Returns \code{NULL} if no files are found.
+Prefers the logs that the job's checkpoint lists, then the exact path, then
+the \verb{_N.log} multi-run naming convention.  Returns \code{NULL} if no files are
+found.
 }
 \keyword{internal}

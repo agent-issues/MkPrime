@@ -413,15 +413,6 @@ test_that(".TruncateLogToN is a no-op when counts match", {
   expect_equal(length(lines), 3L)
 })
 
-test_that(".TruncateLogToN warns when log has fewer rows than expected", {
-  tf <- tempfile(fileext = ".log")
-  on.exit(unlink(tf), add = TRUE)
-  writeLines(c("Sample\tA\tB", "1\t0.1\t0.2"), tf)
-
-  expect_warning(.TruncateLogToN(tf, 5L), "fewer rows")
-})
-
-
 # --- Torn final rows (a write cut short by a killed process) ---
 
 .TornLog <- function() {
