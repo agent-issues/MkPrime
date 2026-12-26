@@ -4454,9 +4454,10 @@ RunMkPrime <- function(data, tree = NULL,
   mergedRuns <- vector("list", nRuns)
   iters      <- integer(nRuns)
   for (i in which(perRunExists)) {
-    ck <- tryCatch(readRDS(perRunPaths[i]), error = function(e) NULL)
+    ck <- .ReadCkp(perRunPaths[i])
     fresh <- is.null(ref$timestamp) || isTRUE(ck$timestamp > ref$timestamp)
-    if (!is.null(ck) && length(ck$runs) >= 1L && fresh) {
+    # `x_1.ckp` may be the checkpoint of a job of its own.
+    if (.IsRunCkp(ck, checkpointFile) && length(ck$runs) >= 1L && fresh) {
       perRun[[i]]     <- ck
       mergedRuns[[i]] <- ck$runs[[1L]]
       iters[i]        <- as.integer(ck$iter %||% 0L)
@@ -4700,34 +4701,28 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   # (SIGKILL / SLURM walltime overrun), the master .ckp is stale or
   # missing but each callr worker wrote its own per-run .ckp.  Rebuild
   # the master from those before reading it.  See .SynthesiseMasterFromPerRun.
-  masterReadable <- file.exists(checkpointFile) && tryCatch({
-    .testCk <- readRDS(checkpointFile); TRUE
-  }, error = function(e) FALSE)
+  master <- .ReadCkp(checkpointFile)
 
-  inferredNRuns <- if (masterReadable) {
-    .testCk$mcmc$nRuns %||% 1L
+  inferredNRuns <- if (!is.null(master)) {
+    master$mcmc$nRuns %||% 1L
   } else {
-    # Master missing or corrupt: discover per-run ckps via glob and infer
-    # nRuns from the highest index.
-    ext  <- tools::file_ext(checkpointFile)
-    base <- gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1",
-                 tools::file_path_sans_ext(basename(checkpointFile)))
-    pat  <- if (nzchar(ext)) {
-      paste0("^", base, "_\\d+\\.", ext, "$")
-    } else {
-      paste0("^", base, "_\\d+$")
-    }
-    dir   <- dirname(checkpointFile)
-    found <- list.files(dir, pattern = pat, full.names = FALSE)
-    if (length(found) == 0L) {
+    # Master missing or corrupt: infer nRuns from the per-run ckps.
+    found <- .NumberedFiles(checkpointFile)
+    runCkps <- Filter(function(ck) .IsRunCkp(ck, checkpointFile),
+                      lapply(found, .ReadCkp))
+    if (length(runCkps) == 0L) {
+      dir <- dirname(checkpointFile)
       cli::cli_abort(c(
         "Cannot resume: {.file {checkpointFile}} is missing/unreadable \\
          and no per-run ckps were found in {.path {dir}}.",
+        "x" = if (length(found)) {
+          "Cannot read {.file {found}}, or {cli::qty(length(found))}\\
+           {?it belongs/they belong} to other jobs."
+        },
         "i" = "Start a fresh run with {.code RunMkPrime(..., overwrite = TRUE)}."
       ))
     }
-    sampleCk <- readRDS(file.path(dir, found[1L]))
-    sampleCk$mcmc$nRuns %||% length(found)
+    runCkps[[1L]]$mcmc$nRuns %||% length(found)
   }
 
   locks <- .NewLocks()
@@ -4738,7 +4733,14 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     .SynthesiseMasterFromPerRun(checkpointFile, inferredNRuns)
   }
 
-  checkpoint <- readRDS(checkpointFile)
+  checkpoint <- .ReadCkp(checkpointFile)
+  if (is.null(checkpoint)) {
+    cli::cli_abort(c(
+      "Cannot resume: {.file {checkpointFile}} cannot be read, or rebuilt \\
+       from its runs' checkpoints.",
+      "i" = "Start a fresh run with {.code RunMkPrime(..., overwrite = TRUE)}."
+    ))
+  }
 
   version <- checkpoint$version %||% 1L
   if (!version %in% c(1L, 2L, 3L)) {
@@ -4996,37 +4998,33 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   # M-149 #7: per-run startIters from individual actual_iter
   perRunStarts <- .ResumeStartIters(runs, startIter)
 
-  if (isStreaming) {
-    # Rewind each log file to the checkpoint's saved_idx.  Any samples
-    # flushed after the last checkpoint are discarded -- the chain state
-    # doesn't cover them.  Buffer reinit happens inside .RunMkPrimeSingleRun.
+  # Rewind each log, and each run's own newick stream, to the checkpoint: the
+  # chain state doesn't cover samples flushed since.  Every file is checked
+  # before any is changed, so that a refusal leaves them all as they were.
+  # Buffer reinit happens inside .RunMkPrimeSingleRun.
+  .RefuseTakenRunCkps(mcmc)
+  logHeader <- paste(c("Sample", paramNames), collapse = "\t")
+  for (rewind in if (isStreaming) c(FALSE, TRUE)) {
     for (run in seq_len(nRuns)) {
-      .TruncateLogToN(logFilePaths[run],
-                      as.integer(runs[[run]]$saved_idx %||% 0L))
+      nSaved <- as.integer(runs[[run]]$saved_idx %||% 0L)
+      .TruncateLogToN(logFilePaths[run], nSaved,
+                      sampling = identical(runs[[run]]$phase, "Sample"),
+                      header = logHeader, rewind = rewind)
+      .TruncateTreeToN(
+        treeFilePaths[run],
+        as.integer(runs[[run]]$tree_saved_idx %||% 0L),
+        logFilePath = logFilePaths[run],
+        saved_idx   = nSaved,
+        treeEvery   = as.integer(
+          (runs[[run]][["treeThin"]] %||% mcmc$treeThin) /
+            (runs[[run]][["thin"]] %||% mcmc$thin)),
+        rewind      = rewind
+      )
     }
   }
-
-  # Tree files: each run has its own newick stream.  Drop any trees written
-  # between the last checkpoint and the SIGKILL/Ctrl-C so each per-run file
-  # matches its tree_saved_idx, and verify the sync invariant with the
-  # corresponding log (every tree has a backing param row).
-  if (!is.null(treeFilePaths)) {
-    for (run in seq_along(treeFilePaths)) {
-      tp <- treeFilePaths[run]
-      if (!is.null(tp) && file.exists(tp)) {
-        .TruncateTreeToN(
-          tp,
-          as.integer(runs[[run]]$tree_saved_idx %||% 0L),
-          logFilePath = if (!is.null(logFilePaths)) logFilePaths[run] else NULL,
-          saved_idx   = as.integer(runs[[run]]$saved_idx %||% 0L),
-          treeEvery   = as.integer(
-            (runs[[run]][["treeThin"]] %||% mcmc$treeThin) /
-              (runs[[run]][["thin"]] %||% mcmc$thin))
-        )
-        if (is.null(runs[[run]]$tree_samples)) {
-          runs[[run]]$tree_samples <- .ReadRunTrees(tp, tipLabels)
-        }
-      }
+  for (run in seq_along(treeFilePaths)) {
+    if (file.exists(treeFilePaths[run]) && is.null(runs[[run]]$tree_samples)) {
+      runs[[run]]$tree_samples <- .ReadRunTrees(treeFilePaths[run], tipLabels)
     }
   }
 

@@ -488,11 +488,13 @@
 # @param saved_idx Number of param rows the chain has recorded
 #                  (`run$saved_idx`).  NA_integer_ skips the invariant.
 # @param treeEvery Ratio `mcmc$treeThin / mcmc$thin` (>= 1L).
+# @param rewind   If `FALSE`, only check the file.
 # @keywords internal
 .TruncateTreeToN <- function(treeFile, nTrees,
                              logFilePath = NULL,
                              saved_idx   = NA_integer_,
-                             treeEvery   = 1L) {
+                             treeEvery   = 1L,
+                             rewind      = TRUE) {
   if (is.null(treeFile) || !file.exists(treeFile)) return(invisible(NULL))
   lines <- readLines(treeFile, warn = FALSE)
   isTree <- nzchar(trimws(lines)) &
@@ -500,25 +502,7 @@
   treeIdx <- which(isTree)
   nAvail <- length(treeIdx)
 
-  if (nTrees == 0L) {
-    if (nAvail > 0L) {
-      .AlertInfo(
-        "Rewinding {.file {treeFile}}: discarding {nAvail} post-checkpoint tree{?s}."
-      )
-    }
-    if (length(lines)) .ReplaceFile(treeFile, character(0))
-  } else if (nAvail > nTrees) {
-    # Post-checkpoint trees written before SIGKILL: drop them.
-    nDropped <- nAvail - nTrees
-    .AlertInfo(
-      "Rewinding {.file {treeFile}}: discarding {nDropped} post-checkpoint tree{?s}."
-    )
-    .ReplaceFile(treeFile, lines[treeIdx[seq_len(nTrees)]])
-  } else if (nAvail == nTrees && length(lines) > nAvail) {
-    # File has the expected number of valid trees but also trailing junk
-    # (typically a torn final write).  Rewrite so the file is clean.
-    .ReplaceFile(treeFile, lines[treeIdx])
-  } else if (nAvail < nTrees) {
+  if (nAvail < nTrees) {
     # Desync: the chain's checkpoint thinks there are more trees on disk than
     # actually exist.  The user's instruction is explicit -- "never end up
     # with a tree from that gen with no corresponding param row" -- which
@@ -549,6 +533,16 @@
                restore from backup or restart the run."
       ))
     }
+  }
+
+  # Drop post-checkpoint trees, and any torn final write.
+  if (rewind && (length(lines) > nTrees || .TornTailBytes(treeFile) > 0)) {
+    nDropped <- nAvail - nTrees
+    if (nDropped > 0L) {
+      .AlertInfo("Rewinding {.file {treeFile}}: discarding {nDropped} \\
+                  post-checkpoint tree{?s}.")
+    }
+    .ReplaceFile(treeFile, lines[treeIdx[seq_len(nTrees)]])
   }
   invisible(NULL)
 }
@@ -627,13 +621,20 @@
 # Truncate a log file to exactly nDataRows data lines (plus header).
 # Used on resume to discard samples written after the last checkpoint. A log
 # with fewer has lost samples the checkpoint counts, and is left as it is.
+#
+# A run logs its move weights as it starts sampling, so one whose checkpoint
+# predates that (`sampling = FALSE`) will log them again. `header` is given to
+# a log that has lost its own. `rewind = FALSE` only checks the log.
 # @keywords internal
-.TruncateLogToN <- function(logFile, nDataRows) {
+.TruncateLogToN <- function(logFile, nDataRows, sampling = TRUE,
+                            header = NULL, rewind = TRUE) {
   torn <- .TornTailBytes(logFile)
   lines <- readLines(logFile, warn = FALSE)
   if (torn > 0) lines <- lines[-length(lines)]
   # Move-weight log entries start with "#"; the header starts with "Sample".
-  isData <- !startsWith(lines, "#") & !startsWith(lines, "Sample\t")
+  isNote <- startsWith(lines, "#")
+  isHeader <- startsWith(lines, "Sample\t")
+  isData <- !isNote & !isHeader
   nData <- sum(isData)
 
   if (nData < nDataRows) {
@@ -644,13 +645,18 @@
              its earlier samples, move the file elsewhere."
     ))
   }
+  if (!rewind) return(invisible())
+
   nDropped <- nData - nDataRows
   if (nDropped > 0) {
     .AlertInfo("Rewinding {.file {logFile}}: discarding {nDropped} \\
                 post-checkpoint sample{?s}.")
   }
-  if (torn > 0 || nDropped > 0) {
-    .ReplaceFile(logFile, lines[!isData | cumsum(isData) <= nDataRows])
+  keep <- (!isData | cumsum(isData) <= nDataRows) &
+    (!isNote | sampling | nDataRows > 0)
+  if (any(isHeader)) header <- NULL
+  if (torn > 0 || !all(keep) || !is.null(header)) {
+    .ReplaceFile(logFile, c(header, lines[keep]))
   }
   if (torn > 0) .WarnTornRow(logFile, torn)
   invisible()
