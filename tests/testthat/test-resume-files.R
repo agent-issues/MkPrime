@@ -434,3 +434,167 @@ test_that("a rewind keeps a symbolic link to the log (#590)", {
   expect_identical(Sys.readlink(link), target)
   expect_length(readLines(target), 2L)
 })
+
+test_that("no file is rewound when any of a job's is refused (#590)", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  orig <- file.path(root, "orig")
+  dir.create(orig)
+  set.seed(15)
+  ckp <- StartJob(d, orig, nRuns = 2L, nCore = 1L)
+  early <- withr::local_tempfile()
+  file.copy(ckp, early)
+  Resume(ckp, d, 1500L)
+  file.copy(early, ckp, overwrite = TRUE)
+
+  for (short in c("run_2.log", "run_trees_2.nwk")) {
+    dir <- file.path(root, short)
+    copied <- CopyFiles(orig, dir)
+    file <- file.path(dir, short)
+    writeLines(head(readLines(file), 50L), file)
+    before <- Snapshot(dir)
+    expect_error(Resume(copied, d, 2000L), short, fixed = TRUE)
+    expect_identical(Snapshot(dir), before)
+  }
+})
+
+# Run a job, then put back the checkpoint that it wrote during warmup.
+WarmupJob <- function(d, dir) {
+  ckp <- file.path(dir, "run.ckp")
+  early <- withr::local_tempfile()
+  mcmc <- MkPrimeMCMC(
+    nIter = 1500L, nRuns = 1L, thin = 5L, treeThin = 5L, minWarmup = 1000L,
+    maxWarmup = 1000L, autoTune = FALSE, checkEvery = 250L, plotEvery = 250L,
+    logFile = file.path(dir, "run.log"), maxTime = 60,
+    progressFn = function(info) {
+      if (info$iter <= 750L) file.copy(ckp, early, overwrite = TRUE)
+    }
+  )
+  allow_warning(RunMkPrime(d$pd, d$tree, mcmc = mcmc), "maxWarmup")
+  expect_false(identical(readRDS(early)$runs[[1]]$phase, "Sample"))
+  file.copy(early, ckp, overwrite = TRUE)
+  ckp
+}
+
+test_that("a rewound log holds its move weights once (#590)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  log <- file.path(dir, "run.log")
+  Notes <- function() sum(startsWith(readLines(log), "# Topology:"))
+  set.seed(16)
+  ckp <- WarmupJob(d, dir)
+  expect_identical(Notes(), 1L)
+  Resume(ckp, d, 1500L)
+  expect_identical(Notes(), 1L)
+  expect_identical(LogIters(log), seq.int(1005L, 1500L, by = 5L))
+  # Once sampling, a run does not log them again.
+  Resume(ckp, d, 2000L)
+  expect_identical(Notes(), 1L)
+})
+
+test_that(".TruncateLogToN drops notes that will be logged again (#590)", {
+  tf <- withr::local_tempfile(fileext = ".log")
+  log <- c("Sample\tA", "# Topology: nni:1.0%", "# Rates: rate_loss:1.0%", "1\t0.1")
+  Truncate <- function(...) {
+    writeLines(log, tf)
+    .TruncateLogToN(tf, ...)
+    readLines(tf)
+  }
+  expect_identical(Truncate(0L, sampling = FALSE), log[1])
+  expect_identical(Truncate(0L), log[1:3])
+  expect_identical(Truncate(1L, sampling = FALSE), log)
+  expect_identical(Truncate(0L, rewind = FALSE), log)
+})
+
+test_that("a log that has lost its header is given one (#657)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  log <- file.path(dir, "run.log")
+  set.seed(17)
+  ckp <- WarmupJob(d, dir)
+  header <- readLines(log, 1L)
+  file.create(log)
+  # Nor was there a tree to lose.
+  unlink(file.path(dir, "run_trees.nwk"))
+  Resume(ckp, d, 1500L)
+  expect_identical(NTrees(file.path(dir, "run_trees.nwk")), 100L)
+  expect_identical(readLines(log, 1L), header)
+  expect_identical(sum(startsWith(readLines(log), "Sample\t")), 1L)
+  expect_identical(LogIters(log), seq.int(1005L, 1500L, by = 5L))
+  expect_s3_class(MkPrimeRecover(log), "MkPosterior")
+})
+
+test_that("unreadable checkpoints are reported (#657)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  set.seed(18)
+  ckp <- StartJob(d, dir, nRuns = 2L, nCore = 1L)
+  runCkps <- file.path(dir, c("run_1.ckp", "run_2.ckp"))
+  master <- readRDS(ckp)
+  writeLines("junk", ckp)
+  writeLines("junk", runCkps[1])
+  before <- Snapshot(dir)
+  expect_error(Resume(ckp, d, 1500L), "Cannot resume.*run_1\\.ckp")
+  expect_identical(Snapshot(dir), before)
+
+  # A run's checkpoint from an early version does not say how many there were.
+  ck <- master
+  ck$runs <- ck$runs[1]
+  ck$mcmc$nRuns <- ck$mcmc$checkpointFile <- NULL
+  saveRDS(ck, runCkps[1])
+  expect_error(Resume(ckp, d, 1500L), "cannot be read, or rebuilt")
+
+  # Either run's serves to find the job, but it takes both to resume.
+  WriteRun <- function(i) {
+    master$runs <- master$runs[i]
+    saveRDS(master, runCkps[i])
+  }
+  WriteRun(2)
+  WriteRun(1)
+  res <- Resume(ckp, d, 1500L)
+  expect_equal(res$nSamples, 400L)
+})
+
+test_that("a log that another job has replaced is not rewound (#654)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  ckp <- file.path(dir, "a.ckp")
+  set.seed(20)
+  StartJob(d, dir, nRuns = 1L, checkpointFile = ckp)
+  allow_warning(
+    RunMkPrime(d$pd, d$tree, overwrite = TRUE, mcmc = JobMcmc(
+      dir, 1500L, nRuns = 1L, checkpointFile = file.path(dir, "b.ckp")
+    )),
+    "maxWarmup"
+  )
+  before <- Snapshot(dir)
+  expect_error(Resume(ckp, d, 2000L), "not this job's")
+  expect_identical(Snapshot(dir), before)
+  # The job that replaced it goes on, as often as it is resumed.
+  b <- file.path(dir, "b.ckp")
+  Resume(b, d, 2000L)
+  expect_equal(Resume(b, d, 2500L)$nSamples, 400L)
+})
+
+test_that("another job's checkpoint is not merged as a run's (#657)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  set.seed(19)
+  ckp <- StartJob(d, dir, nRuns = 2L, nCore = 1L)
+  other <- file.path(dir, "run_1.ckp")
+  ck <- readRDS(ckp)
+  ck$runs <- ck$runs[1]
+  ck$mcmc$nRuns <- 1L
+  ck$mcmc$checkpointFile <- other
+  ck$timestamp <- ck$timestamp + 100
+  saveRDS(ck, other)
+  before <- tools::md5sum(c(ckp, other))
+
+  expect_identical(.SynthesiseMasterFromPerRun(ckp, 2L), 0L)
+  # Nor will this job's workers write over it.
+  expect_error(ResumeMkPrime(ckp, d$pd, mcmc = list(nIter = 1500L, nCore = 2L)),
+               "run_1\\.ckp")
+  expect_identical(tools::md5sum(c(ckp, other)), before)
+  Resume(ckp, d, 1500L)
+  expect_identical(tools::md5sum(other), before[2])
+})

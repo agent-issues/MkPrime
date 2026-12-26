@@ -46,7 +46,8 @@ behaviour). Default \code{FALSE} enables NNI and SPR topology proposals.}
 \code{mcmc$checkpointFile} points to an existing file, the run is
 automatically resumed from that checkpoint, with any \code{mcmc} or \code{...}
 options passed on to \code{\link[=ResumeMkPrime]{ResumeMkPrime()}}.
-Set to \code{TRUE} to discard the existing checkpoint and start fresh.}
+Without a checkpoint, a log or tree file that already holds results is
+an error. Set to \code{TRUE} to discard the existing job and start fresh.}
 
 \item{partition}{Optional integer vector of length \code{mkd$nChar} (after
 invariant-character drop, but before \code{coding = "informative"} drops
@@ -151,6 +152,17 @@ remote scheduler is not supported.
 For long runs, set \code{checkpointFile} so the job can be resumed if it
 times out, and set \code{logFile} to a path on the local node's filesystem.
 }
+}
+
+\section{Locks}{
+
+
+While a job runs, a folder such as \code{run.log.lock} beside each log, tree file
+and checkpoint that it was asked to write keeps other processes from writing
+to that file. One left by a process that was killed is replaced, with a
+message, by the next call on the same computer. Another computer cannot tell
+whether that process has ended, so a cluster job requeued on another node
+stops with an error that names the folders to delete.
 }
 
 \seealso{

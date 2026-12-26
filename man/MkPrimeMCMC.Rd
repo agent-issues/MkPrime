@@ -160,7 +160,7 @@ batch.}
 \item{checkpointFile}{Path to write checkpoint RDS files. \code{NULL}
 (default) auto-derives from \code{logFile} when set
 (e.g. \code{"run.log"} -> \code{"run.ckp"}). Set to \code{FALSE} to
-disable checkpointing. Checkpoints are saved at each
+disable checkpointing; the run cannot then be resumed. Checkpoints are saved at each
 convergence check interval and on cancel.
 Without a \code{logFile}, samples stream to a log beside the checkpoint
 (\code{"run.ckp"} -> \code{"run_mkp_run.log"}), which a resume extends; samples

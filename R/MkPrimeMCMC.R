@@ -88,7 +88,7 @@
 #' @param checkpointFile Path to write checkpoint RDS files. `NULL`
 #'   (default) auto-derives from `logFile` when set
 #'   (e.g. `"run.log"` -> `"run.ckp"`). Set to `FALSE` to
-#'   disable checkpointing. Checkpoints are saved at each
+#'   disable checkpointing; the run cannot then be resumed. Checkpoints are saved at each
 #'   convergence check interval and on cancel.
 #'   Without a `logFile`, samples stream to a log beside the checkpoint
 #'   (`"run.ckp"` -> `"run_mkp_run.log"`), which a resume extends; samples
@@ -561,7 +561,8 @@ MkPrimeMCMC <- function(
   }
   # FALSE → disable (convert to NULL for downstream code)
   if (identical(treeFile, FALSE)) treeFile <- NULL
-  if (identical(checkpointFile, FALSE)) checkpointFile <- NULL
+  noCheckpoint <- identical(checkpointFile, FALSE)
+  if (noCheckpoint) checkpointFile <- NULL
   bufferSize <- as.integer(bufferSize)
   if (bufferSize < 1L) {
     cli::cli_abort("{.arg bufferSize} must be a positive integer.")
@@ -736,6 +737,7 @@ MkPrimeMCMC <- function(
          maxTime = maxTime, minEss = minEss, maxRhat = maxRhat,
          minTreeEss = minTreeEss, checkEvery = checkEvery,
          cancelFile = cancelFile, checkpointFile = checkpointFile,
+         noCheckpoint = noCheckpoint,
          treeFile = treeFile, logFile = logFile, bufferSize = bufferSize,
          plotEvery = plotEvery, progressFn = progressFn,
          tbr = tbr, pSpr = pSpr, joint2d = joint2d,
