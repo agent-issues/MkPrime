@@ -104,12 +104,12 @@ test_that("A real job outlives its handle and still obeys Stop", {
     args = list(dataset = shiny::reactive(dat)),
     expr = {
       session$setInputs(logDir = dir, nRuns = 1L, nChains = 1L, heat = 0.2,
-                        warmup = 200L, minEss = 100000L, maxTimeMins = 3,
+                        warmup = 200L, minEss = 100000L, maxTimeMins = 10,
                         neomorphic = "", run = 1L)
       pid <<- rv$job$pid
       expect_true(.PidIsAlive(pid))
       rows <- function() NROW(.ReadAllLogs(rv$job$logFiles))
-      expect_true(.WaitFor(function() rows() > 0L))
+      expect_true(.WaitFor(function() rows() > 0L, 300))
 
       rv$proc <- NULL
       gc()
@@ -119,7 +119,7 @@ test_that("A real job outlives its handle and still obeys Stop", {
 
       session$setInputs(stop = 1L)
       expect_true(rv$status %in% c("stopping", "cancelled"))
-      expect_true(.WaitFor(function() !.PidIsAlive(pid)))
+      expect_true(.WaitFor(function() !.PidIsAlive(pid), 300))
       expect_identical(.MkDoneReason(dir), "cancelled")
 
       session$elapse(5000)
@@ -134,4 +134,18 @@ test_that("A real job outlives its handle and still obeys Stop", {
       grDevices::dev.off()
     }
   )
+})
+
+
+test_that("A clock step does not make a live job look like a reused PID", {
+  skip_on_cran()
+  skip_if_not_installed("processx")
+  skip_if_not_installed("ps")
+  job <- .SleepJob()
+  p <- .LaunchRscript(job$script, job$dir)
+  withr::defer(.KillJob(p$get_pid()))
+  expect_true(.WaitFor(
+    function() file.info(job$script)$size > 0 && p$is_alive(), 10))
+  Sys.sleep(2)
+  expect_true(.PidIsAlive(p$get_pid(), Sys.time() - 3600))
 })

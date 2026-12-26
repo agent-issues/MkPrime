@@ -16,7 +16,9 @@
 }
 
 # @keywords internal
-.IsIntToken <- function(tokens) grepl("^[0-9]+(-[0-9]+)?$", tokens)
+.IsIntToken <- function(tokens) {
+  grepl("^[0-9]{1,6}(-[0-9]{1,6})?$", tokens)
+}
 
 # Integers in a comma/semicolon/space-separated list, which may hold ranges such
 # as "1-3". Other tokens are dropped.
@@ -51,13 +53,14 @@
   file.path(base, path)
 }
 
+# Whether two paths reach one directory: a drive may also be mounted or shared
+# under another name.
 # @keywords internal
 .SameDir <- function(a, b) {
-  key <- function(x) {
-    x <- sub("/+$", "", normalizePath(x, winslash = "/", mustWork = FALSE))
-    if (.Platform$OS.type == "windows") tolower(x) else x
-  }
-  identical(key(a), key(b))
+  probe <- tempfile("mkp_probe_", tmpdir = b)
+  if (!suppressWarnings(file.create(probe))) return(identical(a, b))
+  on.exit(unlink(probe))
+  file.exists(file.path(a, basename(probe)))
 }
 
 # Point a job at the directory its job.rds was read from. A moved job records
@@ -136,8 +139,10 @@
     if (is.null(h)) return(FALSE)
     return(tryCatch(
       ps::ps_is_running(h) && ps::ps_status(h) != "zombie" &&
-        # A process born after the job started has reused its PID
-        (is.null(startTime) || ps::ps_create_time(h) <= startTime + 60),
+        # A process born after the job started has reused its PID. A stepped
+        # clock can make the job's own look so, hence the second test.
+        (is.null(startTime) || ps::ps_create_time(h) <= startTime + 60 ||
+           any(grepl("mkp_run.R", ps::ps_cmdline(h), fixed = TRUE))),
       error = function(e) FALSE
     ))
   }
@@ -222,6 +227,7 @@
     "different likelihood", "Unsupported checkpoint version",
     "does not match", "do not match", "move set differs", "Cannot resume",
     "Cannot find the log files", "Checkpoint holds state",
+    "indices must be between",
     "in the checkpoint", "fingerprint", "differs from the model",
     "differs from the data", "holds different taxa",
     sep = "|"
@@ -409,6 +415,8 @@ MkBayesianUi <- function(id) {
 #' Launches MCMC as a detached `Rscript` process (survives Shiny session
 #' close / browser reload), writes a `job.rds` alongside the log files so
 #' the "Reconnect" button can resume monitoring after a session restart.
+#' For a stopped run, "Reconnect" shows its results; pressing it again resumes
+#' sampling.
 #' Progress is polled every five seconds by reading the streaming TSV log
 #' files produced by [RunMkPrime()].
 #'
@@ -512,11 +520,15 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
         return()
       }
 
-      tryCatch(launchRun(dat), error = function(e) {
-        shiny::showNotification(
-          paste("Could not start the analysis:", conditionMessage(e)),
-          type = "error", duration = 10)
-      })
+      tryCatch(
+        launchRun(dat),
+        shiny.silent.error = function(e) stop(e),
+        error = function(e) {
+          shiny::showNotification(
+            paste("Could not start the analysis:", conditionMessage(e)),
+            type = "error", duration = 10)
+        }
+      )
     })
 
     # An error must leave any previous run's files as they were
@@ -570,6 +582,11 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
              paste(unread, collapse = ", "), call. = FALSE)
       }
       neo <- .ParseIntList(input$neomorphic)
+      # Reject here what the job would reject, after clearing files
+      .CheckTipLabels(tree, withCallingHandlers(
+        MkPrimeData(dat, neomorphic = neo),
+        warning = function(w) invokeRestart("muffleWarning")
+      ))
 
       cancelFile     <- MkCancelPath(logDir)
       checkpointFile <- file.path(logDir, "checkpoint.rds")
@@ -645,9 +662,12 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
     finishJob <- function(job, status) {
       rv$logSamples <- .ReadAllLogs(job$logFiles)
       rv$result <- NULL
-      if (!is.null(.MkDoneReason(job$logDir)) &&
-          file.exists(file.path(job$logDir, "result.rds"))) {
-        result <- tryCatch(.ReadResult(job$logDir), error = function(e) e)
+      reason <- .MkDoneReason(job$logDir)
+      if (!is.null(reason) &&
+          (nzchar(reason) ||
+             file.exists(file.path(job$logDir, "result.rds")))) {
+        result <- tryCatch(suppressWarnings(.ReadResult(job$logDir)),
+                           error = function(e) e)
         if (inherits(result, "error")) {
           rv$errorMsg <- paste("Cannot read result.rds:",
                                conditionMessage(result))
@@ -679,14 +699,19 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
     # Decision tree:
     #   error file          -> relaunch from checkpoint if present, else "error"
     #   cancel signal, PID alive -> "stopping" (never relaunch over a live job)
-    #   cancel signal       -> relaunch from checkpoint if present, else "cancelled"
+    #   cancel signal       -> "cancelled", showing any results; relaunch from
+    #                          checkpoint if already shown, or if there are none
     #   done signal         -> "done"  (no relaunch; tested after the cancel file)
     #   moved directory     -> never relaunched: results are viewable only
     #   no signals, PID alive  -> "running" (re-attach monitoring)
     #   no signals, PID dead   -> relaunch from checkpoint if present, else "error"
 
     shiny::observeEvent(input$reconnect, {
-      logDir <- tryCatch(.ResolveLogDir(input$logDir), error = function(e) "")
+      logDir <- tryCatch(.ResolveLogDir(input$logDir), error = function(e) {
+        shiny::showNotification(conditionMessage(e), type = "error")
+        NULL
+      })
+      if (is.null(logDir)) return()
       jobFile <- file.path(logDir, "job.rds")
 
       if (!nzchar(logDir) || !file.exists(jobFile)) {
@@ -702,6 +727,9 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
       })
       if (is.null(job)) return()
       job <- .RelocateJob(job, logDir)
+      # Whether this session has already shown this job as stopped
+      shown <- rv$status %in% c("cancelled", "error") &&
+        identical(rv$job$logDir, job$logDir)
 
       rv$job        <- job
       rv$proc       <- NULL  # process object is lost after session restart
@@ -757,7 +785,8 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
           shiny::showNotification(
             "Prior run is still stopping; it will be resumable once it exits.",
             type = "message")
-        } else if (haveCp) {
+        } else if (haveCp &&
+                   (shown || !file.exists(file.path(job$logDir, "result.rds")))) {
           shiny::showNotification(
             "Prior run was cancelled \u2014 resuming from checkpoint.",
             type = "message")
@@ -765,7 +794,9 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
         } else {
           finishJob(job, "cancelled")
           shiny::showNotification(
-            paste0("Prior run was cancelled; ", noResume), type = "warning")
+            paste0("Prior run was cancelled; ",
+                   if (haveCp) "Reconnect again to resume it." else noResume),
+            type = "warning")
         }
 
       } else {

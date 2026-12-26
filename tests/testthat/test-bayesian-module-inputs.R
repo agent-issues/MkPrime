@@ -129,7 +129,8 @@ test_that("Run rejects unusable input, keeping the previous run's signals", {
 
   bad <- list(list(nChains = NA), list(nRuns = 0L), list(nRuns = NA),
               list(minEss = NA), list(warmup = NA), list(maxTimeMins = -1),
-              list(neomorphic = "1, x"),
+              list(neomorphic = "1, x"), list(neomorphic = "1-30"),
+              list(neomorphic = "99999999999"),
               list(logDir = file.path(blocker, "sub")))
   for (entry in bad) {
     file.create(done)
@@ -289,9 +290,64 @@ test_that("Reconnect reads a moved job from the directory picked", {
   .StoppedJob(dir, checkpoint = TRUE)
   shiny::testServer(MkBayesianServer,
     args = list(dataset = shiny::reactive(NULL)),
-    expr = session$setInputs(logDir = paste0(dir, "/"), reconnect = 1L)
+    expr = {
+      session$setInputs(logDir = paste0(dir, "/"), reconnect = 1L)
+      session$setInputs(reconnect = 2L)
+    }
   )
   expect_equal(calls$n, 1L)
+})
+
+
+test_that("Reconnect shows a stopped run's results before resuming it", {
+  .SkipUnlessGui()
+  calls <- .FakeLauncher()
+  dir <- withr::local_tempdir()
+  .StoppedJob(dir, checkpoint = TRUE)
+
+  shiny::testServer(MkBayesianServer,
+    args = list(dataset = shiny::reactive(NULL)),
+    expr = {
+      session$setInputs(logDir = dir, reconnect = 1L)
+      expect_equal(rv$status, "cancelled")
+      expect_length(session$getReturned()$trees(), 2L)
+      expect_equal(calls$n, 0L)
+
+      session$setInputs(reconnect = 2L)
+      expect_equal(rv$status, "running")
+      expect_null(session$getReturned()$result())
+      expect_equal(calls$n, 1L)
+    }
+  )
+})
+
+
+test_that("A job reached by another name for its directory is not moved", {
+  skip_on_os(c("mac", "linux", "solaris"))
+  dir <- withr::local_tempdir()
+  unc <- sub("^([A-Za-z]):", "//localhost/\\1$",
+             normalizePath(dir, winslash = "/"))
+  skip_if_not(dir.exists(unc), "Administrative share not available")
+  job <- list(logDir = dir, pid = 1L)
+  expect_identical(.RelocateJob(job, unc), job)
+})
+
+
+test_that("A finished job with no result is reported", {
+  .SkipUnlessGui()
+  dir <- withr::local_tempdir()
+  .StoppedJob(dir)
+  writeLines("max_iter", file.path(dir, "mkp_done.signal"))
+  file.remove(file.path(dir, "result.rds"))
+
+  shiny::testServer(MkBayesianServer,
+    args = list(dataset = shiny::reactive(NULL)),
+    expr = {
+      session$setInputs(logDir = dir, reconnect = 1L)
+      expect_equal(rv$status, "error")
+      expect_match(rv$errorMsg, "result.rds", fixed = TRUE)
+    }
+  )
 })
 
 

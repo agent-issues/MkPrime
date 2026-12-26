@@ -32,6 +32,8 @@ completed or been stopped, otherwise \code{NULL}.}
 Launches MCMC as a detached \code{Rscript} process (survives Shiny session
 close / browser reload), writes a \code{job.rds} alongside the log files so
 the "Reconnect" button can resume monitoring after a session restart.
+For a stopped run, "Reconnect" shows its results; pressing it again resumes
+sampling.
 Progress is polled every five seconds by reading the streaming TSV log
 files produced by \code{\link[=RunMkPrime]{RunMkPrime()}}.
 }
