@@ -4470,7 +4470,8 @@ void compute_per_kprime_log_lik(
   // ---------------------------------------------------------------
 
   // Empirical-geometric: declared here, populated after transParts is built.
-  std::vector<double> egLogPriorByK;
+  // egLogPriorFrom[k] is the largest prior weight on any candidate from k to K.
+  std::vector<double> egLogPriorByK, egLogPriorFrom;
 
   // Build globalCharIdx → transIdx map (position in transIdxGlobal)
   std::vector<int> globalToTransIdx(data->nChar, -1);
@@ -4580,6 +4581,9 @@ void compute_per_kprime_log_lik(
         egLogPriorByK[m] = mx + std::log(s);
       }
     }
+    egLogPriorFrom.assign(egLogPriorByK.size(), R_NegInf);
+    for (int m = std::min(maxKAll, data->kprimeTruncK); m >= 2; --m)
+      egLogPriorFrom[m] = std::max(egLogPriorByK[m], egLogPriorFrom[m + 1]);
   }
 
   bool useHet = data->qHeterogeneity;
@@ -4663,6 +4667,10 @@ void compute_per_kprime_log_lik(
       // kObs = 29, beyond which this bound alone no longer guarantees a
       // negligible truncation. The post-evaluation stop below rests on the
       // same bound (#260).
+      // Both stops also need no later candidate to have a larger prior weight.
+      // Every prior but the empirical one decreases in k; that one may recover
+      // after a gap in a user-supplied body, so it enters both stops as its
+      // maximum over the remaining candidates (#567).
       // Use representative (first) trans index per pattern — all sharing a
       // pattern have identical weights so terminate together.
       if (ko >= 2) {
@@ -4676,9 +4684,7 @@ void compute_per_kprime_log_lik(
           } else if (isGeometric) {
             logPrior_k = logP + ko * log1mP;
           } else if (isEmpGeom) {
-            int k2 = tp.kObs + ko;
-            logPrior_k = (k2 >= 0 && k2 < (int)egLogPriorByK.size())
-                         ? egLogPriorByK[k2] : R_NegInf;
+            logPrior_k = egLogPriorFrom[tp.kObs + ko];
           } else {
             int k2 = tp.kObs + ko;
             logPrior_k = k2 * lsLogC
@@ -4782,6 +4788,8 @@ void compute_per_kprime_log_lik(
                    - std::log(static_cast<double>(k)) - lsLogNorm;
       }
 
+      const double logPriorCeiling = isEmpGeom ? egLogPriorFrom[k] : logPrior_k;
+
       std::vector<int> stillActive;
       for (int ai = 0; ai < nAct; ++ai) {
         int localPat = pa.activePatterns[ai];
@@ -4801,12 +4809,14 @@ void compute_per_kprime_log_lik(
           if (w > charMaxLogW[ti]) charMaxLogW[ti] = w;
         }
 
-        // Termination check: stop at the first weight below the cutoff; later
-        // weights can exceed it only by the bounded relabel rise (see the
-        // pre-filter). Representative ti0 holds the same charMaxLogW as all
-        // others in the group (identical weights throughout), so one check suffices.
+        // Termination check: stop once this LL would leave every remaining
+        // candidate below the cutoff; later weights can exceed that only by the
+        // bounded relabel rise (see the pre-filter). Representative ti0 holds
+        // the same charMaxLogW as all others in the group (identical weights
+        // throughout), so one check suffices.
         int ti0 = pa.patTrans[localPat][0];
-        if (!R_FINITE(ll) || w < charMaxLogW[ti0] + kKprimeLogCutoff) {
+        if (!R_FINITE(ll) || beta * ll + logPriorCeiling <
+              charMaxLogW[ti0] + kKprimeLogCutoff) {
           for (int ti : pa.patTrans[localPat]) {
             if (!terminated[ti]) { terminated[ti] = true; nActive--; }
           }
