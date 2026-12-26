@@ -15,16 +15,15 @@ paired `kPrime_i` (lexical file order — `chr1, chr10, chr11, …, chr2`) again
 construction, so `u_post < 0` is impossible for a correctly aligned pair; the
 published pairing nonetheless produced 115/1300 (EG) and 248/1300 (geo) violations
 — a falsifier needing no modelling assumption. Corrected pairing: 0 violations,
-Spearman(u_post, u_true) ≈ **+0.31** for both arms (was ≈ −0.11). The marginal
-figures below (mean, median, p(u_post<0.5), bias) are unaffected — the error
-permutes a multiset, so they are exactly invariant.
+Spearman(u_post, u_true) ≈ **+0.31** for both arms (was ≈ −0.11). Of the figures
+below, only the mean and bias are unaffected. The median and p(u_post<0.5) are
+computed from per-character differences and change with the pairing
+(p(u_post<0.5): EG 0.216 → 0.122, geo 0.812 → 0.995).
 
 **Survives:** geo shrinks `u_post` toward 0 relative to EG (the location claim).
 **Does not survive:** "`u_post` does not track `u_true`" — corrected, both arms
 track at ρ ≈ +0.31. See `dev/pilots/2026-05-12-prior-validation/PROVENANCE.md` for
-the full table and derivation; `analysis/eg001_upost_compare.R` now reorders the
-ground truth into the sampler's order and asserts the zero-violation property so
-the pairing cannot silently regress again.
+the full table and derivation.
 
 ---
 

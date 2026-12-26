@@ -21,9 +21,9 @@ OUT_DIR     <- "dev/pilots/2026-05-12-prior-validation/analysis"
 #
 # The published rho of -0.11 was therefore a permutation null by construction:
 # the analysis could not have detected tracking had there been any. Corrected,
-# both arms track at about +0.31. Marginal statistics -- mean, median, the
-# whole u_post distribution -- are exactly invariant, because the error permutes
-# a multiset; only anything paired per character changes.
+# both arms track at about +0.31. Only the mean and bias of u_post are
+# invariant; its median, distribution and anything else computed per character
+# change with the pairing.
 # `charIdx` is the summary's recorded character order. A summary without one
 # cannot say which order its run used -- runs resumed across dee5668 mixed both
 # (#286) -- so it is refused rather than assumed lexical.

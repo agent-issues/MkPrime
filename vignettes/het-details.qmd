@@ -69,20 +69,18 @@ that adapts automatically to the number of states $k$.
 
 We discretise $\mathrm{Beta}(\alpha, (k-1)\alpha)$ into $B$
 equal-probability bins (default $B = 4$). The representative value for
-bin $b$ is the **midpoint of the conditional expectation** within that
-bin:
+bin $b$ is the **conditional mean within that bin**:
 
 $$
-\beta_b = \frac{
-  F^{-1}_{\mathrm{Beta}}\!\bigl(\tfrac{b - 0.5}{B}\bigr)
-}{}
+\beta_b
+  = \mathrm{E}\bigl[\pi_s \mid q_{b-1} < \pi_s \le q_b\bigr]
+  = \frac{B}{k} \Bigl[ I_{q_b}\bigl(\alpha + 1, (k-1)\alpha\bigr)
+    - I_{q_{b-1}}\bigl(\alpha + 1, (k-1)\alpha\bigr) \Bigr]
 $$
 
-where $F^{-1}_{\mathrm{Beta}}$ is the quantile function of
-$\mathrm{Beta}(\alpha, (k-1)\alpha)$.
-
-More precisely, $\beta_b$ is the quantile at probability $(2b - 1) / (2B)$,
-the midpoint of the $b$-th equal-probability interval.
+where $q_b = F^{-1}_{\mathrm{Beta}}(b / B)$ is the $b/B$ quantile of
+$\mathrm{Beta}(\alpha, (k-1)\alpha)$ and $I_x(a, c)$ is the distribution
+function of $\mathrm{Beta}(a, c)$ at $x$.
 
 ### Frequency vectors via rotation
 
@@ -120,10 +118,11 @@ equilibrium frequencies $\boldsymbol{\pi}$.
 #### Binary characters ($k = 2$)
 
 For $k = 2$, $\mathrm{Beta}(\alpha, \alpha)$ is symmetric about $1/2$.
-By symmetry, the two rotations for each bin produce the same likelihood
-(the focal state is swapped, but F81 only cares about the frequency
-partition). MkPrime therefore uses only one rotation per bin for binary
-characters, halving the computation.
+Hence $\beta_{B+1-b} = 1 - \beta_b$, and the second rotation of bin $b$ is
+the first rotation of bin $B+1-b$. The two rotations of a single bin need not
+give equal likelihoods, but their sums over all bins are equal. MkPrime
+therefore uses only one rotation per bin for binary characters, halving the
+computation.
 
 ### Composition with among-character rate variation
 
@@ -193,7 +192,10 @@ of $(\beta, (1-\beta)/2, (1-\beta)/2)$.
 This is inherent to any finite discretisation of a multivariate
 distribution via its marginal. The approximation captures:
 
-- The **marginal** variation in individual state frequencies (exactly).
+- Part of the **marginal** variation in individual state frequencies: as
+  $B \to \infty$, the variance of a state's frequency across the mixture is
+  $1/(k-1)$ of its variance under the Dirichlet (all of it for $k = 2$, half
+  for $k = 3$, a third for $k = 4$).
 - The **mean** frequency vector (exactly: always $1/k$ by rotation
   symmetry).
 - The dominant mode of variation: one state elevated, the rest
