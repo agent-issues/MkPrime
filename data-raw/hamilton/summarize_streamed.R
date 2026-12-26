@@ -300,11 +300,12 @@ if (n_trees == 0L) {
 # discarded whole runs: with 10000 trees in run 1 and 5000 in run 2, the window
 # [10001, 15000] took nothing at all from run 1 (#99). Each run now contributes
 # its own tail, so the bag is balanced and `n_trees_per_run` records the split
-# that the saved object previously could not recover.
+# that the saved object previously could not recover. The tail never reaches
+# into the run's burn-in.
 .thin_one <- function(lines, n_target) {
   n <- length(lines)
   if (n == 0L) return(integer(0L))
-  tail_n   <- min(n, max(n_target, 5L * n_target))
+  tail_n   <- min(n - floor(n * .BURNIN_FRAC), 5L * n_target)
   start_at <- n - tail_n + 1L
   idx <- if (tail_n <= n_target) {
     seq.int(start_at, n)
