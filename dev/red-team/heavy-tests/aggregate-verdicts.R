@@ -54,8 +54,8 @@ files <- setdiff(files, stale)
 # The per-arm file's arm lines look like "  <name>  <VERDICT> (good=N)".
 ParseArmLines <- function(path) {
   txt <- readLines(path, warn = FALSE)
-  hit <- grep("^\\s{2}\\S+\\s+(PASS|FAIL|ERROR|EXEC_OK|MARGINAL)\\b", txt,
-              value = TRUE)
+  # Any verdict word: one that is not PASS or EXEC_OK counts against the run.
+  hit <- grep("^\\s{2}\\S+\\s+[A-Z][A-Z_]+\\b", txt, value = TRUE)
   if (!length(hit)) return(NULL)
   nm  <- sub("^\\s+(\\S+)\\s+.*$", "\\1", hit)
   vd  <- sub("^\\s+\\S+\\s+(\\S+).*$", "\\1", hit)
@@ -63,11 +63,10 @@ ParseArmLines <- function(path) {
              stringsAsFactors = FALSE)
 }
 
-per_arm <- do.call(rbind, lapply(files, ParseArmLines))
+parsed <- lapply(files, ParseArmLines)
+silent <- files[vapply(parsed, is.null, logical(1L))]
+per_arm <- do.call(rbind, parsed)
 if (is.null(per_arm)) {
-  if (length(files)) {
-    stop("No parseable arm lines in ", paste(basename(files), collapse = ", "))
-  }
   per_arm <- data.frame(arm = character(0L), verdict = character(0L),
                         source = character(0L), stringsAsFactors = FALSE)
 }
@@ -96,13 +95,20 @@ if (length(stale)) {
   lines <- c(lines, "", sprintf("STALE — ignored, not stamped run_id %s: %s", runId,
                                 paste(basename(stale), collapse = ", ")))
 }
+if (length(silent)) {
+  lines <- c(lines, "", sprintf("INCOMPLETE — no arm line in: %s",
+                                paste(basename(silent), collapse = ", ")))
+}
 if (length(missing)) {
   lines <- c(lines, "", sprintf("INCOMPLETE — expected arm(s) with no verdict: %s",
                                 paste(missing, collapse = ", ")))
 }
 
 bad <- !per_arm$verdict %in% c("PASS", "EXEC_OK")
-overall <- if (length(missing) || !nrow(per_arm)) {
+# With no expected arms, a stale file may be all that shows a task died.
+unlisted <- !length(expected) && length(stale) > 0L
+overall <- if (length(missing) || length(silent) || unlisted ||
+                 !nrow(per_arm)) {
   "INCOMPLETE"
 } else if (any(bad)) {
   "FAIL"

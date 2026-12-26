@@ -4,3 +4,4 @@
 sbc-results*/
 T-OVL-*.rds
 T-OVL-*-verdict.txt
+*.superseded-*

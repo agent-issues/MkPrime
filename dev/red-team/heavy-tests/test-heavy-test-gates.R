@@ -115,16 +115,31 @@ ok("OVL submit cats that tag's verdict file",
 
 ## ---- HARN2-014: T-OVL needs a floor of conclusive parameters ---------------
 OvlVerdict <- Definition(ovlDriver, "OvlVerdict", {
-  e <- new.env(); e$MIN_CONCLUSIVE <- 0.5; e
+  e <- new.env()
+  e$MIN_CONCLUSIVE <- 0.5
+  e$PARAMS <- c("tree_length", "rate_log_sd", "p")
+  e
 })
-ok("one PASS among 47 INCONCLUSIVE is not a PASS",
-   identical(OvlVerdict(c("PASS", rep("INCONCLUSIVE", 47L))), "INCONCLUSIVE"))
-ok("half conclusive and passing is a PASS",
-   identical(OvlVerdict(rep(c("PASS", "INCONCLUSIVE"), 24L)), "PASS"))
+# 16 cells of three parameters, each status named by its parameter.
+Cells <- function(tl, rls = tl, p = tl) {
+  stats::setNames(c(rbind(rep_len(tl, 16L), rep_len(rls, 16L), rep_len(p, 16L))),
+                  rep(c("tree_length", "rate_log_sd", "p"), 16L))
+}
+ok("one conclusive cell in 16 is not a PASS",
+   identical(OvlVerdict(Cells(c("PASS", rep("INCONCLUSIVE", 15L)))),
+             "INCONCLUSIVE"))
+ok("half of each parameter's cells conclusive and passing is a PASS",
+   identical(OvlVerdict(Cells(c("PASS", "INCONCLUSIVE"))), "PASS"))
+ok("p INCONCLUSIVE in every cell is not a PASS",
+   identical(OvlVerdict(Cells("PASS", p = "INCONCLUSIVE")), "INCONCLUSIVE"))
+ok("a parameter never compared is not a PASS",
+   identical(OvlVerdict(Cells("PASS")[names(Cells("PASS")) != "p"]),
+             "INCONCLUSIVE"))
 ok("any FAIL is a FAIL",
-   identical(OvlVerdict(c(rep("PASS", 47L), "FAIL")), "FAIL"))
+   identical(OvlVerdict(Cells("PASS", p = c(rep("PASS", 15L), "FAIL"))),
+             "FAIL"))
 ok("nothing conclusive is INCONCLUSIVE",
-   identical(OvlVerdict(rep("INCONCLUSIVE", 3L)), "INCONCLUSIVE"))
+   identical(OvlVerdict(Cells("INCONCLUSIVE")), "INCONCLUSIVE"))
 
 ## ---- HARN2-016: pool-sampled-batches.R fails an NA Anderson–Darling --------
 poolScript <- normalizePath(file.path(MK, "pool-sampled-batches.R"))
@@ -139,9 +154,13 @@ FakeBatch <- function(dir, n, rls, L = 100L) {
                       p = r))
   })
   saveRDS(sims, file.path(dir, "sims.rds"))
+  writeLines(c("Mode flag:     likelihoodMode = 'sampled_k'",
+               "Commit:        abc"), file.path(dir, "verdict.txt"))
+  writeLines("PASS", file.path(dir, "verdict-headline.txt"))
 }
 RunPool <- function(rls) {
   wd <- tempfile("pool"); dir.create(file.path(wd, MK), recursive = TRUE)
+  file.copy(file.path(HT, "run-stamp.R"), file.path(wd, HT))
   FakeBatch(file.path(wd, "b1"), 60L, rls)
   FakeBatch(file.path(wd, "b2"), 60L, rls)
   old <- setwd(wd); on.exit(setwd(old))

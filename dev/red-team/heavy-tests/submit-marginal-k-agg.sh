@@ -12,9 +12,11 @@
 # Submit with an afterany dependency on the array job:
 #
 #     ARR=$(sbatch --parsable --export=ALL,BATCH=1 submit-marginal-k-sbc.sh)
-#     sbatch --dependency=afterany:${ARR} --export=ALL,BATCH=1 submit-marginal-k-agg.sh
+#     sbatch --dependency=afterany:${ARR} \
+#       --export=ALL,BATCH=1,MARGINAL_K_SBC_RUN_ID=${ARR} submit-marginal-k-agg.sh
 #
-# Pass the SAME BATCH as the array so this reads that batch's shards.
+# Pass the SAME BATCH as the array so this reads that batch's shards, and the
+# array's job id so that no other submission's shards are merged.
 #
 # afterany (not afterok): a single dead shard then costs its 5 sims, not the
 # whole verdict — the harness' min_good filter tolerates missing shards.
@@ -56,7 +58,10 @@ cd "${SRC}"
 
 export MARGINAL_K_SBC_NSHARD=40
 export MARGINAL_K_SBC_AGGREGATE=1
-Rscript "${SRC}/dev/red-team/heavy-tests/marginal-k/T-SBC-marginal-geometric.R"
+# The driver exits non-zero unless it passed: still mirror what it wrote.
+status=0
+Rscript "${SRC}/dev/red-team/heavy-tests/marginal-k/T-SBC-marginal-geometric.R" ||
+  status=$?
 
 # Mirror artefacts into the Hamilton-results dir for easier collection.
 RESULTS_SRC="${OUTDIR}"
@@ -68,3 +73,4 @@ fi
 echo "[$(date)] marginal-k SBC aggregate complete"
 echo "--- verdict.txt ---"
 cat "${RESULTS_SRC}/verdict.txt" || true
+exit ${status}

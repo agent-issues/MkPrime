@@ -35,9 +35,11 @@
 #
 # Submit (both batches + their aggregators run in parallel):
 #   A1=$(sbatch --parsable --export=ALL,BATCH=1 submit-marginal-k-sbc-sampled.sh)
-#   sbatch --dependency=afterany:${A1} --export=ALL,BATCH=1 submit-marginal-k-agg-sampled.sh
+#   sbatch --dependency=afterany:${A1} \
+#     --export=ALL,BATCH=1,MARGINAL_K_SBC_RUN_ID=${A1} submit-marginal-k-agg-sampled.sh
 #   A2=$(sbatch --parsable --export=ALL,BATCH=2 submit-marginal-k-sbc-sampled.sh)
-#   sbatch --dependency=afterany:${A2} --export=ALL,BATCH=2 submit-marginal-k-agg-sampled.sh
+#   sbatch --dependency=afterany:${A2} \
+#     --export=ALL,BATCH=2,MARGINAL_K_SBC_RUN_ID=${A2} submit-marginal-k-agg-sampled.sh
 
 set -euo pipefail
 

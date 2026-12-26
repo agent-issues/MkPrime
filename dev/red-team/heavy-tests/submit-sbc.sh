@@ -86,7 +86,9 @@ echo "[$(date)] Arm ${ARM_NAME} complete"
 # this array's run id (left over from an earlier submission) are ignored, so an
 # arm whose task died reports INCOMPLETE:
 #
-#   ARRAY_JOB_ID=$(sbatch --parsable dev/red-team/heavy-tests/submit-sbc.sh)
-#   sbatch --dependency=afterany:$ARRAY_JOB_ID --wrap \
-#     "Rscript ${SRC}/dev/red-team/heavy-tests/aggregate-verdicts.R \
-#        ${RT}/results/sbc-v10 --run-id $ARRAY_JOB_ID ${ARMS[*]}"
+#   RT=/nobackup/${USER}/mkp-study/red-team
+#   JOB=$(sbatch --parsable dev/red-team/heavy-tests/submit-sbc.sh)
+#   sbatch --dependency=afterany:$JOB --wrap "module load r/4.5.1 && \
+#     Rscript $RT/mkp-source/dev/red-team/heavy-tests/aggregate-verdicts.R \
+#       $RT/results/sbc-v10 --run-id $JOB MkNT_geometric Mkp_geometric \
+#       Mkp_empirical_geometric Mkp_logseries MkNT_logseries"

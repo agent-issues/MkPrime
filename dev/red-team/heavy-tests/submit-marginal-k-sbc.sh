@@ -39,7 +39,8 @@
 #   BATCH=1 -> seedBase 20260528 -> sbc-results/
 #   BATCH=2 -> seedBase 20260901 -> sbc-results-b2/
 #   A1=$(sbatch --parsable --export=ALL,BATCH=1 submit-marginal-k-sbc.sh)
-#   sbatch --dependency=afterany:${A1} --export=ALL,BATCH=1 submit-marginal-k-agg.sh
+#   sbatch --dependency=afterany:${A1} \
+#     --export=ALL,BATCH=1,MARGINAL_K_SBC_RUN_ID=${A1} submit-marginal-k-agg.sh
 #   (likewise BATCH=2)
 #
 # The stale-.so guard below is belt-and-braces: if the pre-build did not take,

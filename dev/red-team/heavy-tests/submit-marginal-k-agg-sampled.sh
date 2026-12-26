@@ -9,11 +9,13 @@
 #SBATCH --error=/nobackup/%u/mkp-study/red-team/logs/mk-agg-samp_%j.err
 #
 # Aggregation step for the sampled_k SBC array (submit-marginal-k-sbc-sampled.sh).
-# Submit with an afterany dependency on the matching batch's array job and the
-# SAME BATCH value so it reads that batch's shards/OUTDIR:
+# Submit with an afterany dependency on the matching batch's array job, the
+# SAME BATCH value so it reads that batch's shards/OUTDIR, and the array's job
+# id so that no other submission's shards are merged:
 #
 #   A1=$(sbatch --parsable --export=ALL,BATCH=1 submit-marginal-k-sbc-sampled.sh)
-#   sbatch --dependency=afterany:${A1} --export=ALL,BATCH=1 submit-marginal-k-agg-sampled.sh
+#   sbatch --dependency=afterany:${A1} \
+#     --export=ALL,BATCH=1,MARGINAL_K_SBC_RUN_ID=${A1} submit-marginal-k-agg-sampled.sh
 #
 # afterany (not afterok): a single dead shard then costs its 5 sims, not the
 # whole verdict — the harness' min_good filter tolerates missing shards. Runs
@@ -52,8 +54,12 @@ export MARGINAL_K_SBC_NSHARD=40
 export MARGINAL_K_SBC_AGGREGATE=1
 export MARGINAL_K_SBC_SEEDBASE=${SEEDBASE}
 export MARGINAL_K_SBC_OUTDIR="${OUTDIR}"
-Rscript "${SRC}/dev/red-team/heavy-tests/marginal-k/T-SBC-sampled-geometric.R"
+# The driver exits non-zero unless it passed: still print what it wrote.
+status=0
+Rscript "${SRC}/dev/red-team/heavy-tests/marginal-k/T-SBC-sampled-geometric.R" ||
+  status=$?
 
 echo "[$(date)] sampled_k SBC aggregate BATCH=${BATCH} complete"
 echo "--- verdict.txt (BATCH=${BATCH}) ---"
 cat "${OUTDIR}/verdict.txt" || true
+exit ${status}
