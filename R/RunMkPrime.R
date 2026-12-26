@@ -411,11 +411,12 @@ RunMkPrime <- function(data, tree = NULL,
     return(invisible(NULL))
   }
 
-  runs        <- execResult$runs
-  stopReason  <- execResult$stopReason
-  actualIter  <- execResult$actualIter
-  drops       <- execResult$drops %||% .EmptyDrops()
-  launchTimes <- execResult$launchTimes
+  runs         <- execResult$runs
+  logFilePaths <- execResult$logFilePaths
+  stopReason   <- execResult$stopReason
+  actualIter   <- execResult$actualIter
+  drops        <- execResult$drops %||% .EmptyDrops()
+  launchTimes  <- execResult$launchTimes
 
   # --- Build result ---
   result <- .BuildResult(runs, model, mkd, mcmc, paramNames, logFilePaths,
@@ -494,8 +495,9 @@ RunMkPrime <- function(data, tree = NULL,
 #' Ctrl-C interrupts are caught and partial results are preserved in
 #' the temp log files for later retrieval via [MkPrimeRecover()].
 #'
-#' @return On success, a list with `runs`, `stopReason`, `actualIter`.
-#'   On interrupt, the string `"interrupted"` (after storing recovery
+#' @return On success, a list with `runs`, `logFilePaths`, `stopReason`,
+#'   `actualIter`, `drops` and `launchTimes`; a parallel job's `logFilePaths`
+#'   are those of the runs it returns. On interrupt, the string `"interrupted"` (after storing recovery
 #'   metadata in `.mkp_env`).
 #' @keywords internal
 .RunWithRecovery <- function(mkd, model, mcmc, runs, moves, tipLabels,
@@ -619,11 +621,12 @@ RunMkPrime <- function(data, tree = NULL,
       runs <- runs[seq_len(lastRun)]
     }
 
-    list(runs        = runs,
-         stopReason  = stopReason,
-         actualIter  = actualIter,
-         drops       = if (exists("drops")) drops else .EmptyDrops(),
-         launchTimes = if (exists("launchTimes")) launchTimes else NULL)
+    list(runs         = runs,
+         logFilePaths = logFilePaths,
+         stopReason   = stopReason,
+         actualIter   = actualIter,
+         drops        = if (exists("drops")) drops else .EmptyDrops(),
+         launchTimes  = if (exists("launchTimes")) launchTimes else NULL)
   },
   interrupt = function(cond) {
     isParallel <- isTRUE(mcmc$nCore > 1L) && isTRUE(mcmc$nRuns > 1L)
@@ -3681,13 +3684,13 @@ RunMkPrime <- function(data, tree = NULL,
   # A run that stopped before its first batch is still the bare `.InitRun`
   # structure -- no `saved_idx`, `flush_idx` or `tree_samples` -- and every
   # consumer below dereferences those.  Four call sites can hand one over, so
-  # the test belongs here rather than in each of them (PAR-001).  Each hands
-  # `runs` over dense, so a position here is the run number `drops` uses.
+  # the test belongs here rather than in each of them (PAR-001).
+  runIdx <- .RunIndices(runs)
   usable <- vapply(runs, function(r) !is.null(r$saved_idx), logical(1L))
-  unsampled <- which(usable & vapply(runs, function(r) {
+  unsampled <- runIdx[usable & vapply(runs, function(r) {
     identical(r$saved_idx, 0L) &&
       !any(r$stop_reason %in% c("cancelled", "too_short"))
-  }, logical(1L)))
+  }, logical(1L))]
   if (length(unsampled) > 0L) {
     cli::cli_warn(c(
       "{cli::qty(length(unsampled))}Run{?s} {unsampled} stopped \
@@ -3698,7 +3701,7 @@ RunMkPrime <- function(data, tree = NULL,
   }
 
   if (!all(usable)) {
-    unstarted <- which(!usable)
+    unstarted <- runIdx[!usable]
     cli::cli_warn(c(
       "{cli::qty(length(unstarted))}Omitting run{?s} that never started \
        sampling: {unstarted}.",
