@@ -1,7 +1,6 @@
 # Tests for M-177: Warmup ETA anchor fix
 
-# Regression: .CheckStabilisation() returns nStableConsecutive correctly
-# and the anchor-based ETA does not slide forward on every batch.
+# Regression: .CheckStabilisation() returns nStableConsecutive correctly.
 
 test_that(".CheckStabilisation returns 0 when not enough data", {
   history <- rnorm(15)  # < 2 * windowSize (20)

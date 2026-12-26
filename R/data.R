@@ -101,13 +101,6 @@ MkPrimeEmpiricalPrior <- function(body, tail_decay = 0,
     ))
   }
 
-  if (tail_decay > 0 && body[nBody] == 0) {
-    cli::cli_warn(c(
-      "The last entry of {.arg body} is zero, so there is no tail.",
-      i = "The tail continues the last entry: omit trailing zeros."
-    ))
-  }
-
   bodySum <- sum(body)
   if (bodySum <= 0) {
     cli::cli_abort("{.arg body} must have positive total mass.")
@@ -129,6 +122,12 @@ MkPrimeEmpiricalPrior <- function(body, tail_decay = 0,
     }
     tailStartP <- 0
   } else {
+    if (body[nBody] == 0) {
+      cli::cli_warn(c(
+        "The last entry of {.arg body} is zero, so there is no tail.",
+        i = "The tail continues the last entry: omit trailing zeros."
+      ))
+    }
     # Normalise: body + geometric tail starting with mass tailStartP must
     # sum to 1.  Free parameter: tailStartP.  Anchor the tail so it
     # continues the body's last value (smooth join).

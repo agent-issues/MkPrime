@@ -300,11 +300,12 @@ test_that("a fixTopology run resumes with the same move set (#23)", {
   setTimeLimit(elapsed = 240, transient = TRUE)
   on.exit(setTimeLimit(elapsed = Inf, transient = TRUE), add = TRUE)
 
-  RunMkPrime(pd, tree, fixTopology = TRUE,
-             mcmc = MkPrimeMCMC(nRuns = 1L, nIter = 1000L, thin = 5L,
-                                maxWarmup = 200L, minWarmup = 200L,
-                                autoTune = FALSE, maxTime = 120,
-                                checkEvery = 300L, checkpointFile = ckpFile))
+  allow_warning(RunMkPrime(pd, tree, fixTopology = TRUE,
+    mcmc = MkPrimeMCMC(nRuns = 1L, nIter = 1000L, thin = 5L,
+                       maxWarmup = 200L, minWarmup = 200L,
+                       autoTune = FALSE, maxTime = 120,
+                       checkEvery = 300L, checkpointFile = ckpFile)),
+    "stabilis")
 
   cp <- readRDS(ckpFile)
 
@@ -434,11 +435,12 @@ test_that("interrupting a resumed run does not rewind the checkpoint (#96)", {
 
   # An unreachable maxRhat routes both segments through `.RunSerialRuns` and
   # keeps its Phase 2 epoch loop running.
-  RunMkPrime(pd, tree,
+  allow_warning(RunMkPrime(pd, tree,
     mcmc = MkPrimeMCMC(nRuns = 2L, nIter = 600L, thin = 5L,
                        maxWarmup = 200L, minWarmup = 200L, autoTune = FALSE,
                        maxRhat = 1 + 1e-12, maxTime = 240, checkEvery = 200L,
-                       checkpointFile = ckpFile, logFile = logFile))
+                       checkpointFile = ckpFile, logFile = logFile)),
+    "stabilis")
   before <- readRDS(ckpFile)$iter
   expect_equal(before, 600)
 
@@ -465,6 +467,7 @@ test_that("interrupting a resumed run does not rewind the checkpoint (#96)", {
   allow_warning(ResumeMkPrime(ckpFile, pd), "interrupted")
   after <- readRDS(ckpFile)
   expect_gt(after$iter, before)
+  expect_lt(after$iter, 6000)  # Else the interrupt never fired
   # `checkpoint$moveWeights` is what the move-set-drift check reads, so an
   # interrupt that writes a checkpoint without it silences that warning for
   # every later resume of the file.
