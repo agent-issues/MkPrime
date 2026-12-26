@@ -462,8 +462,11 @@ ArmSeedOffset <- function(armName) {
   # Pool ranks across simulations.
   good <- !vapply(sims, function(s) isTRUE(s$skipped), logical(1L))
   nGood <- sum(good)
-  if (nGood < 3L) {
-    msg <- sprintf("FAIL (only %d/%d sims completed)", nGood, N_SIM)
+  # Skipped sims drop non-randomly in theta, so full mode wants 90% of them.
+  minGood <- if (mode == "quick") 3L else as.integer(ceiling(0.9 * N_SIM))
+  if (nGood < minGood) {
+    msg <- sprintf("FAIL (only %d/%d sims completed; need %d)", nGood, N_SIM,
+                   minGood)
     writeLines(msg, file.path(armDir, "verdict.txt"))
     saveRDS(list(arm = arm, sims = sims), file.path(armDir, "summary.rds"))
     return(list(arm = arm$name, verdict = "FAIL_EXEC",
@@ -496,7 +499,7 @@ ArmSeedOffset <- function(armName) {
   }
   for (nm in paramNames) {
     ranks_raw <- pool_param(nm)
-    if (length(ranks_raw) < 4L) {
+    if (length(ranks_raw) < max(4L, minGood)) {
       per_param[[nm]] <- list(p = NA_real_, n = length(ranks_raw),
                               decision = "INSUFFICIENT")
       next
@@ -512,11 +515,11 @@ ArmSeedOffset <- function(armName) {
     )
   }
 
-  # Arm verdict: PASS if every param PASS or INSUFFICIENT
+  # Arm verdict: PASS only if every parameter was tested and passed
   decisions <- vapply(per_param, `[[`, character(1L), "decision")
   armVerdict <- if (mode == "quick") {
     "EXEC_OK"   # quick mode reports execution only
-  } else if (all(decisions %in% c("PASS", "INSUFFICIENT"))) {
+  } else if (all(decisions == "PASS")) {
     "PASS"
   } else {
     "FAIL"
@@ -626,11 +629,12 @@ for (nm in names(results)) {
 writeLines(lines, top_verdict_path)
 cat("\n", paste0(lines, "\n"), sep = "")
 
-# Overall PASS/FAIL exit code: 0 if all PASS in full mode; 0 if execution
-# completed in quick mode; non-zero only on hard errors.
-hard_err <- any(vapply(results, function(r) identical(r$verdict, "ERROR"),
-                       logical(1L)))
-if (hard_err) {
-  quit(save = "no", status = 2L)
-}
-quit(save = "no", status = 0L)
+# Exit status: 0 PASS or EXEC_OK; 1 FAIL or FAIL_EXEC; 2 ERROR.
+verdicts <- vapply(results, `[[`, "", "verdict")
+quit(save = "no", status = if (any(verdicts == "ERROR")) {
+  2L
+} else if (all(verdicts %in% c("PASS", "EXEC_OK"))) {
+  0L
+} else {
+  1L
+})

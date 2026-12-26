@@ -18,17 +18,45 @@
 #   Rscript pool-sampled-batches.R [b1_dir] [b2_dir]
 # Defaults to sbc-results-sampled-b1 / -b2 under this script's directory.
 
+source("dev/red-team/heavy-tests/run-stamp.R")
 MKDIR <- "dev/red-team/heavy-tests/marginal-k"
 args  <- commandArgs(trailingOnly = TRUE)
 b1dir <- if (length(args) >= 1) args[[1]] else file.path(MKDIR, "sbc-results-sampled-b1")
 b2dir <- if (length(args) >= 2) args[[2]] else file.path(MKDIR, "sbc-results-sampled-b2")
+
+# A batch is pooled only if its driver reached a full-mode verdict on it.
+readArm <- function(d) {
+  Lines <- function(f) {
+    path <- file.path(d, f)
+    if (file.exists(path)) readLines(path, warn = FALSE) else character(0L)
+  }
+  headline <- Lines("verdict-headline.txt")
+  if (!identical(headline, "PASS") && !identical(headline, "MARGINAL") &&
+        !identical(headline, "FAIL")) {
+    stop(d, " was not accepted by its driver: verdict-headline.txt reads ",
+         if (length(headline)) headline[[1L]] else "nothing")
+  }
+  verdict <- Lines("verdict.txt")
+  arm <- regmatches(verdict, regexpr("(?<=likelihoodMode = ')[a-z_]+",
+                                     verdict, perl = TRUE))
+  if (length(arm) != 1L) stop("no likelihoodMode in verdict.txt in ", d)
+  arm
+}
+arm <- unique(c(readArm(b1dir), readArm(b2dir)))
+if (length(arm) != 1L) {
+  stop("the batches are different arms: ", paste(arm, collapse = ", "))
+}
+out <- file.path(MKDIR, sprintf("%s-pooled-verdict.txt", sub("_k$", "", arm)))
+SetAside(out)
 
 readSims <- function(d) {
   f <- file.path(d, "sims.rds")
   if (!file.exists(f)) stop("missing sims.rds in ", d, " (has the aggregator run?)")
   s <- readRDS(f)
   good <- Filter(function(x) !isTRUE(x$skipped) && !is.null(x$ranks), s)
-  if (!length(good)) stop("no good sims in ", f)
+  if (length(good) < ceiling(0.9 * length(s)) || !length(good)) {
+    stop(sprintf("only %d / %d good sims in %s", length(good), length(s), f))
+  }
   good
 }
 b1 <- readSims(b1dir)
@@ -91,14 +119,14 @@ for (nm in names(fr)) cat(sprintf("  %-7s %.3f\n", nm, fr[[nm]]))
 clause_c <- all(unlist(fr) <= 0.03 + 1e-9)
 
 verdict <- if (isTRUE(clause_a && clause_b && clause_c)) "PASS" else "FAIL"
-cat(sprintf("\n==== PRE-REGISTERED 2-BATCH VERDICT: %s ====\n", verdict))
+cat(sprintf("\n==== PRE-REGISTERED 2-BATCH VERDICT: %s (%s) ====\n",
+            verdict, arm))
 cat(sprintf("  (a) global AD       : %s\n", if (clause_a) "PASS" else "FAIL"))
 cat(sprintf("  (b) targeted low-p  : %s\n", if (isTRUE(clause_b)) "PASS" else "FAIL/NA"))
 cat(sprintf("  (c) no freeze       : %s\n", if (clause_c) "PASS" else "FAIL"))
 
-out <- file.path(MKDIR, "sampled-pooled-verdict.txt")
 writeLines(c(
-  sprintf("PRE-REGISTERED 2-BATCH VERDICT (sampled_k): %s", verdict),
+  sprintf("PRE-REGISTERED 2-BATCH VERDICT (%s): %s", arm, verdict),
   sprintf("pooled good sims: %d (b1=%d b2=%d), L_used=%d", length(pooled), length(b1), length(b2), L_used),
   sprintf("(a) pooled AD  tl=%.4f rls=%.4f p=%.4f  [>0.05]", pooledAD[["tree_length"]], pooledAD[["rate_log_sd"]], pooledAD[["p"]]),
   sprintf("    batch1 AD  tl=%.4f rls=%.4f p=%.4f  [no <0.01]", batch1AD[["tree_length"]], batch1AD[["rate_log_sd"]], batch1AD[["p"]]),

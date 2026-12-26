@@ -396,6 +396,9 @@ for (i in seq_len(N_SIM)) {
     cat(sprintf("L=%d wall=%.1fs\n", s$L, s$wall))
   }
   sims[[i]] <- s
+  # Named for the run, so a resubmission cannot overwrite a dead run's sims.
+  saveRDS(sims[seq_len(i)],
+          file.path(armDir, sprintf("sims-partial-%s.rds", runId)))
 }
 
 # --- Pool ranks and gate ---

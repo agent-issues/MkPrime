@@ -76,7 +76,14 @@ sbatch --dependency=afterany:${A1} --export=ALL,BATCH=1 dev/red-team/heavy-tests
 `BATCH=1` (seedBase 20260528) writes to `sbc-results/`, `BATCH=2` (seedBase
 20260901) to `sbc-results-b2/`; the driver reads `MARGINAL_K_SBC_OUTDIR` and
 `MARGINAL_K_SBC_SEEDBASE`, so concurrent batches never share a shard dir. The
-aggregate step mirrors each into `<dir>-hamilton/`. No committed script pools
+aggregate step mirrors each into `<dir>-hamilton/`.
+
+The aggregate step merges only the shards of the run it is told, so its
+`--export` must be `ALL,BATCH=1,MARGINAL_K_SBC_RUN_ID=${A1}`. Outputs of an
+earlier run are renamed `*.superseded-*`, never deleted. To re-run dead shards,
+export the original `MARGINAL_K_SBC_RUN_ID` to them. A shard task stops if it
+cannot name its commit: a tree unpacked from `git archive` needs
+`MKP_BUILD_SHA` in the array's `--export` too. No committed script pools
 the two batches for the marginal driver (see `MARGINAL-K-CACHE-002-resume.md`);
 `pool-sampled-batches.R` does so for the sampled driver.
 

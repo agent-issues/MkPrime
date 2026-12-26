@@ -53,12 +53,7 @@
 # Outputs: dev/red-team/heavy-tests/marginal-k/sbc-results/sims.rds,
 #          ranks.rds, rank-histograms.png, verdict.txt.
 
-suppressPackageStartupMessages({
-  source("dev/red-team/heavy-tests/load-mkprime.R")
-  LoadMkPrime(".")
-  library(ape)
-  library(TreeTools)
-})
+source("dev/red-team/heavy-tests/run-stamp.R")
 
 # OUT_DIR override (MARGINAL_K_SBC_OUTDIR): each seed batch needs its own dir,
 # or two batches collide on shards/sims-shard-NNN.rds.
@@ -286,18 +281,35 @@ aggregate_mode <- identical(Sys.getenv("MARGINAL_K_SBC_AGGREGATE", ""), "1")
 SHARD_DIR      <- file.path(OUT_DIR, "shards")
 .shardFile     <- function(k) file.path(SHARD_DIR, sprintf("sims-shard-%03d.rds", k))
 
+# Every verdict file reads INCOMPLETE until this run reaches its own verdict.
+verdictFiles <- file.path(
+  OUT_DIR, c("verdict.txt", "verdict-headline.txt", "verdict-strict.txt")
+)
+.writeVerdicts <- function(x) for (f in verdictFiles) writeLines(x, f)
+if (aggregate_mode || nshard == 1L) {
+  SetAside(c(verdictFiles, file.path(
+    OUT_DIR, c("sims.rds", "ranks.rds", "rank-histograms.png")
+  )))
+  .writeVerdicts("INCOMPLETE")
+  commit <- RunCommit()
+}
+
+# Loaded only now, so that a failed build leaves no earlier verdict standing.
+suppressPackageStartupMessages({
+  source("dev/red-team/heavy-tests/load-mkprime.R")
+  LoadMkPrime(".")
+  library(ape)
+  library(TreeTools)
+})
+
 if (aggregate_mode) {
   # ---- AGGREGATE: reconstruct the full sims list from shard files --------
-  sims <- vector("list", N_SIM)
-  for (i in seq_len(N_SIM)) sims[[i]] <- list(skipped = TRUE, reason = "missing_shard")
-  filled <- 0L
-  for (k in 0:(nshard - 1L)) {
-    f <- .shardFile(k)
-    if (!file.exists(f)) { cat(sprintf("[aggregate] shard %03d MISSING\n", k)); next }
-    sh <- readRDS(f)
-    if (length(sh$idx)) { sims[sh$idx] <- sh$results; filled <- filled + length(sh$idx) }
-  }
-  cat(sprintf("[aggregate] merged %d shards; %d / %d sim slots filled\n", nshard, filled, N_SIM))
+  merged <- MergeShards(
+    vapply(seq_len(nshard) - 1L, .shardFile, ""), N_SIM,
+    Sys.getenv("MARGINAL_K_SBC_RUN_ID"), mode, seedBase
+  )
+  sims <- merged$sims
+  commit <- merged$commit
 } else if (nshard > 1L) {
   # ---- SHARD: run my contiguous block, checkpoint, exit pre-aggregation --
   dir.create(SHARD_DIR, recursive = TRUE, showWarnings = FALSE)
@@ -308,6 +320,12 @@ if (aggregate_mode) {
   cat(sprintf("[shard %03d/%d] sims %s\n", shard_id, nshard,
               if (length(my_idx)) sprintf("%d..%d", my_from, my_to) else "(none)"))
   results <- vector("list", length(my_idx))
+  stamp <- ShardStamp(mode, seedBase)
+  # A requeued task overwrites its own shard, but never another run's.
+  # A task killed mid-write leaves a shard that cannot be read.
+  held <- tryCatch(suppressWarnings(readRDS(.shardFile(shard_id))$stamp),
+                   error = function(e) NULL)
+  if (!identical(held, stamp)) SetAside(.shardFile(shard_id))
   for (j in seq_along(my_idx)) {
     i <- my_idx[j]; seed <- seedBase + i
     cat(sprintf("[shard %03d] sim %3d/%d ... ", shard_id, i, N_SIM))
@@ -317,9 +335,11 @@ if (aggregate_mode) {
     if (isTRUE(s$skipped)) cat(sprintf("SKIP (%s)\n", s$reason)) else cat(sprintf("L=%d wall=%.1fs\n", s$L, s$wall))
     results[[j]] <- s
     # Checkpoint every sim so a per-task timeout keeps completed sims.
-    saveRDS(list(idx = my_idx[seq_len(j)], results = results[seq_len(j)]), .shardFile(shard_id))
+    saveRDS(list(idx = my_idx[seq_len(j)], results = results[seq_len(j)],
+                 stamp = stamp), .shardFile(shard_id))
   }
-  saveRDS(list(idx = my_idx, results = results), .shardFile(shard_id))
+  saveRDS(list(idx = my_idx, results = results, stamp = stamp),
+          .shardFile(shard_id))
   cat(sprintf("[shard %03d/%d] done (%d sims)\n", shard_id, nshard, length(my_idx)))
   quit(save = "no", status = 0L)
 } else {
@@ -357,8 +377,7 @@ min_good <- if (mode == "quick") 5L else as.integer(ceiling(0.9 * N_SIM))
 if (sum(good) < min_good) {
   cat(sprintf("[T-SBC-marginal-geometric] Too few good sims (need %d); aborting AD analysis.\n",
               min_good))
-  writeLines("INSUFFICIENT_SIMS",
-             file.path(OUT_DIR, "verdict.txt"))
+  .writeVerdicts("INSUFFICIENT_SIMS")
   quit(status = 1L)
 }
 goods <- sims[good]
@@ -419,7 +438,8 @@ dev.off()
 ad_finite <- vapply(ad, function(x) is.finite(x), logical(1L))
 all_finite <- all(ad_finite)
 all_marg_or_better <- all_finite && all(unlist(ad) > 0.01)
-any_full_pass      <- all_finite && any(unlist(ad) > 0.4)
+# rate_log_sd is drawn from its prior (nCat = 1), so it cannot supply the 0.4.
+any_full_pass      <- all_finite && any(unlist(ad[c("tree_length", "p")]) > 0.4)
 # STRICT gate = the real acceptance bar (plan §7.3 full mode): EVERY continuous
 # parameter must individually clear AD > 0.4. This is STRICTER than the lenient
 # "headline verdict" below, which prints PASS on any-one > 0.4 (e.g. AD =
@@ -442,11 +462,13 @@ verdict <- if (!all_finite) {
 sink(file.path(OUT_DIR, "verdict.txt"))
 cat(sprintf("Driver:        T-SBC-marginal-geometric (PR-C / plan §7.3)\n"))
 cat(sprintf("Mode:          %s\n", mode))
+cat(sprintf("Commit:        %s\n", commit))
 cat(sprintf("N_SIM:         %d (good = %d)\n", N_SIM, sum(good)))
 cat(sprintf("L_used:        %d\n", L_used))
 cat(sprintf("N_TIP:         %d  N_CHAR (target): %d\n", N_TIP, N_CHAR))
 cat(sprintf("N_ITER:        %d  N_WARM: %d  N_THIN: %d\n", N_ITER, N_WARM, N_THIN))
-cat(sprintf("Prior:         geometric (k'_i = kObs_i + Geo(p))\n"))
+cat(sprintf("Prior:         geometric (k'_i = 2 + Geo(p), on [2, %d])\n",
+            K_MAX_PRIOR))
 cat(sprintf("Mode flag:     likelihoodMode = 'marginal_k'\n"))
 cat(sprintf("Prior variant: unconditional (Model A: k' = 2 + Geo(p))\n"))
 cat(sprintf("Hyperprior:    p ~ Beta(%g, %g)\n", A_PRIOR, B_PRIOR))
@@ -460,7 +482,7 @@ cat("\nAD p-values vs Uniform(0, 1) [full-mode pass gate: > 0.4]:\n")
 for (nm in names(ad)) {
   cat(sprintf("  %-14s: %.4f  %s\n", nm, ad[[nm]], .classify(ad[[nm]])))
 }
-cat(sprintf("\nHeadline verdict: %s  (lenient: all AD>0.01 AND any AD>0.4)\n", verdict))
+cat(sprintf("\nHeadline verdict: %s  (lenient: all AD>0.01 AND tree_length or p AD>0.4)\n", verdict))
 cat(sprintf("STRICT gate:      %s  [the real bar: AD>0.4 on tree_length AND rate_log_sd AND p]\n", strict_gate))
 if (all_finite && !strict_pass && mode != "quick") {
   cat(sprintf("  params below 0.4: %s\n", paste(names(ad)[unlist(ad) <= 0.4], collapse = ", ")))
@@ -481,3 +503,12 @@ writeLines(strict_gate, file.path(OUT_DIR, "verdict-strict.txt"))
 
 cat(sprintf("\n[T-SBC-marginal-geometric] verdict: %s\n", verdict))
 cat(sprintf("[T-SBC-marginal-geometric] artefacts in %s\n", OUT_DIR))
+# Exit status follows the STRICT gate: 0 passed (or quick mode); 1 the
+# headline is FAIL or ERROR; 2 the headline passes but STRICT does not.
+quit(save = "no", status = if (strict_gate %in% c("PASS", "QUICK_SANITY_ONLY")) {
+  0L
+} else if (verdict %in% c("FAIL", "ERROR")) {
+  1L
+} else {
+  2L
+})

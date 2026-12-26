@@ -66,7 +66,8 @@ parameters gives ~25 tests, and at `α = 0.001` the family-wise false
 positive rate is still < 5%. Per-arm correction prevents one noisy
 parameter (e.g. topology summary) from dragging the whole arm down.
 
-`INSUFFICIENT` (fewer than 4 ranks pooled) does not count toward FAIL.
+A full-mode arm also fails (`FAIL_EXEC`) if under 90% of simulations complete,
+and a parameter ranked in under 90% of them is `INSUFFICIENT`, which is a FAIL.
 
 ## Arms
 

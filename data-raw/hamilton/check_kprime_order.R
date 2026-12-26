@@ -83,6 +83,9 @@ for (tag in tags) {
   }
 }
 
+if (!length(rows)) {
+  stop("no log found under ", results_root, ": nothing was checked")
+}
 out <- do.call(rbind, rows)
 write.csv(out, "kprime_order_check.csv", row.names = FALSE)
 cat(sprintf(

@@ -46,12 +46,7 @@
 # DO NOT RUN THE FULL GRID INLINE — heavy. Submit to Hamilton via the companion
 # submit-marginal-k-ovl.sh. For a local end-to-end check use MARGINAL_K_OVL_QUICK=1.
 
-suppressPackageStartupMessages({
-  source("dev/red-team/heavy-tests/load-mkprime.R")
-  LoadMkPrime(".")
-  library("ape")
-  library("TreeTools")
-})
+source("dev/red-team/heavy-tests/run-stamp.R")
 
 # ---------------------------------------------------------------------------
 # Knobs
@@ -84,7 +79,7 @@ P_TRUE     <- 0.25        # k' ~ 2 + Geo(0.25): mean ~5 states. Low p keeps a re
 Z_BAR      <- 3.0         # equivalence band: |Delta| < Z_BAR * combined SE
 ESS_FLOOR  <- 200L        # per param per mode; below => INCONCLUSIVE
 PARAMS     <- c("tree_length", "rate_log_sd", "p")
-MIN_CONCLUSIVE <- 0.5     # PASS needs at least this fraction of params conclusive
+MIN_CONCLUSIVE <- 0.5     # PASS needs this fraction of each param's cells
 
 # Extra MkPrimeMCMC flags to force ON in BOTH modes (Phase 2 move re-enable gate).
 .parse_extra <- function() {
@@ -267,13 +262,17 @@ run_cell <- function(nTip, nChar, rep) {
        extra = names(EXTRA_MCMC), cmp = cmp)
 }
 
-# Verdict over every cell/param status. INCONCLUSIVE counts as neither PASS nor
-# FAIL, so without a floor one conclusive PASS among dozens of INCONCLUSIVEs
-# would pass the gate on almost no evidence.
-OvlVerdict <- function(statuses, minConclusive = MIN_CONCLUSIVE) {
+# Verdict over every cell's status, named by parameter. INCONCLUSIVE counts as
+# neither PASS nor FAIL, so each parameter needs its own floor: pooled, the
+# others' cells would pass one that was never tested.
+OvlVerdict <- function(statuses, params = PARAMS,
+                       minConclusive = MIN_CONCLUSIVE) {
   if (any(statuses == "FAIL")) return("FAIL")
-  conclusive <- mean(statuses == "PASS")
-  if (length(statuses) && conclusive >= minConclusive) "PASS" else "INCONCLUSIVE"
+  tested <- vapply(params, function(pn) {
+    s <- statuses[names(statuses) == pn]
+    length(s) > 0L && mean(s == "PASS") >= minConclusive
+  }, logical(1L))
+  if (all(tested)) "PASS" else "INCONCLUSIVE"
 }
 
 # ---------------------------------------------------------------------------
@@ -294,6 +293,19 @@ if (sys.nframe() == 0L) {
     rows <- seq_len(nrow(grid))
     out_rds <- file.path(OUT_DIR, sprintf("T-OVL-%s-results.rds", tag))
   }
+  # Per-cell array tasks write a per-cell verdict; the gather step aggregates.
+  vfile <- file.path(OUT_DIR, if (!is.na(cell_sel))
+    sprintf("T-OVL-%s-cell%02d-verdict.txt", tag, cell_sel) else
+    sprintf("T-OVL-%s-verdict.txt", tag))
+  SetAside(c(vfile, out_rds))
+  writeLines("INCOMPLETE", vfile)
+  # Loaded only now, so that a failed build leaves no earlier verdict standing.
+  suppressPackageStartupMessages({
+    source("dev/red-team/heavy-tests/load-mkprime.R")
+    LoadMkPrime(".")
+    library("ape")
+    library("TreeTools")
+  })
   results <- list()
   for (gi in rows) {
     cell <- run_cell(grid$nTip[gi], grid$nChar[gi], grid$rep[gi])
@@ -309,7 +321,7 @@ if (sys.nframe() == 0L) {
     fl <- results[[cn]]$frac_latent
     for (pn in names(results[[cn]]$cmp)) {
       r <- results[[cn]]$cmp[[pn]]
-      statuses <- c(statuses, r$status)
+      statuses <- c(statuses, stats::setNames(r$status, pn))
       cat(sprintf("[T-OVL] %s : %-12s : %-12s d_mean=%5.2f d_sd=%5.2f ESS=(%.0f,%.0f)\n",
                   cn, pn, r$status,
                   ifelse(is.finite(r$d_mean), r$d_mean, NA),
@@ -322,14 +334,19 @@ if (sys.nframe() == 0L) {
   n_incon <- sum(statuses == "INCONCLUSIVE")
   cat(sprintf("[T-OVL] VERDICT: %s  (inconclusive params: %d / %d)\n", verdict,
               n_incon, length(statuses)))
-  # Per-cell array tasks write a per-cell verdict; the gather step aggregates.
-  vfile <- if (!is.na(cell_sel))
-             sprintf("T-OVL-%s-cell%02d-verdict.txt", tag, cell_sel)
-           else sprintf("T-OVL-%s-verdict.txt", tag)
   writeLines(c(verdict,
                sprintf("schedule: %s", tag),
-               sprintf("conclusive: %d / %d (PASS needs >= %.0f%%, no FAIL)",
+               sprintf("conclusive: %d / %d (PASS needs >= %.0f%% per param, no FAIL)",
                        sum(statuses == "PASS"), length(statuses),
                        100 * MIN_CONCLUSIVE)),
-             file.path(OUT_DIR, vfile))
+             vfile)
+  # A quick smoke is INCONCLUSIVE by design.
+  quit(save = "no", status = if (verdict == "PASS" ||
+                                 (QUICK && verdict == "INCONCLUSIVE")) {
+    0L
+  } else if (verdict == "FAIL") {
+    1L
+  } else {
+    2L
+  })
 }

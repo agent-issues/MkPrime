@@ -59,7 +59,10 @@ echo "  TMPDIR=${TMPDIR}  R_LIBS=${R_LIBS}  SRC=${SRC}"
 
 cd "${SRC}"
 
-Rscript "${SRC}/dev/red-team/heavy-tests/marginal-k/T-OVL-sampled-vs-marginal.R"
+# The driver exits non-zero unless it passed: still print its verdict.
+status=0
+Rscript "${SRC}/dev/red-team/heavy-tests/marginal-k/T-OVL-sampled-vs-marginal.R" ||
+  status=$?
 
 echo "[$(date)] marginal-k T-OVL complete"
 # The driver names its verdict for the move schedule it ran.
@@ -68,3 +71,4 @@ TAG="${TAG//,/+}"
 VERDICT="${SRC}/dev/red-team/heavy-tests/marginal-k/T-OVL-${TAG}-verdict.txt"
 echo "--- $(basename "${VERDICT}") ---"
 cat "${VERDICT}"
+exit ${status}

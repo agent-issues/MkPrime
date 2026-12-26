@@ -98,6 +98,23 @@ file.copy(file.path(d6, "verdict-Mkp_geometric.txt"),
 r6 <- Run(d6, ARMS)
 ok("a duplicated arm is called out", grepl("DUPLICATE", r6$text))
 
+## ---- An arm that failed to execute, with no expected arms given --------------
+d9 <- tempfile("sbc9"); dir.create(d9)
+WriteArmVerdict(d9, ARMS[1L], "PASS")
+WriteArmVerdict(d9, ARMS[2L], "FAIL_EXEC", good = 2L)
+r9 <- Run(d9)
+ok("a FAIL_EXEC arm beside a PASS arm exits non-zero", r9$status != 0L)
+ok("... and reports FAIL", grepl("overall: FAIL", r9$text))
+
+## ---- A current file with no arm line -----------------------------------------
+d10 <- tempfile("sbc10"); dir.create(d10)
+WriteArmVerdict(d10, ARMS[1L], "PASS")
+writeLines(c(sprintf("run_id:   %s", RUN_ID), "", "arms:"),
+           file.path(d10, sprintf("verdict-%s.txt", ARMS[2L])))
+r10 <- Run(d10)
+ok("a file with no arm line is not dropped silently",
+   r10$status != 0L && grepl("overall: INCOMPLETE", r10$text))
+
 ## ---- A stale file from an earlier run must not stand in for a dead task ----
 d7 <- tempfile("sbc7"); dir.create(d7)
 for (a in ARMS) WriteArmVerdict(d7, a, "PASS", runId = "17220000")
