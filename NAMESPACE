@@ -37,6 +37,7 @@ importFrom(Rcpp,sourceCpp)
 importFrom(Rdpack,reprompt)
 importFrom(graphics,
   abline,
+  axis,
   lines,
   mtext,
   par,

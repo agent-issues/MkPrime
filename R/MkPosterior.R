@@ -42,7 +42,7 @@ print.MkPosterior <- function(x, ...) {
 
   nRuns   <- x$nRuns %||% 1L
   nChains <- x$mcmc$nChains %||% 1L
-  thin    <- x$mcmc$thin %||% 1L
+  thin    <- x[["thin"]] %||% x$mcmc$thin %||% 1L
 
   treeThin <- x$treeThin %||% thin
   if (!is.null(x$mcmc)) {
@@ -230,6 +230,7 @@ plot.MkPosterior <- function(x, ...) {
 
   if (hasPerRunSamples) {
     colors <- grDevices::hcl.colors(nRuns, palette = "Set 2")
+    xlim <- c(1, max(vapply(pb$per_run, function(r) nrow(r$samples), 1L)))
 
     for (colIdx in keyCols) {
       colName <- colnames(s)[colIdx]
@@ -245,8 +246,8 @@ plot.MkPosterior <- function(x, ...) {
         iters <- seq_along(runData)
         if (first) {
           plot(iters, runData, type = "l", main = colName,
-               xlab = "", ylab = "", col = colors[run], ylim = ylim,
-               log = logArg)
+               xlab = "", ylab = "", col = colors[run], xlim = xlim,
+               ylim = ylim, log = logArg)
           first <- FALSE
         } else {
           lines(iters, runData, col = colors[run])

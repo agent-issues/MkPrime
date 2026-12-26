@@ -19,6 +19,11 @@ SetBurnin <- function(posterior, burnin) {
     cli::cli_abort("{.arg posterior} must be an {.cls MkPosterior} object.")
   }
 
+  if (!is.numeric(burnin) || length(burnin) != 1L || !is.finite(burnin) ||
+      burnin < 0) {
+    cli::cli_abort("{.arg burnin} must be a single finite, non-negative number.")
+  }
+
   nPerRun <- .MinPerRunSamples(.ResolveSamples(posterior))
 
   if (burnin < 1) {
@@ -35,7 +40,6 @@ SetBurnin <- function(posterior, burnin) {
     return(posterior)
   }
 
-  if (burnin < 0L) burnin <- 0L
   if (burnin >= nPerRun) {
     cli::cli_abort(
       "Burnin ({burnin}) must be less than the number of per-run samples ({nPerRun})."
@@ -255,10 +259,22 @@ AutoBurnin <- function(posterior,
   # per run, so a run's own values take precedence over the job's.
   thin     <- posterior[["thin"]] %||% posterior$mcmc$thin %||% 1L
   treeThin <- posterior[["treeThin"]] %||% thin
-  TreeBurnin <- function(run = NULL) {
+  # Rows per tree before thin adapted: `mcmc` keeps the starting values
+  startEvery <- posterior$mcmc$treeThin / posterior$mcmc$thin
+  TreeBurnin <- function(samples, nTree, run = NULL) {
     runThin     <- run[["thin"]] %||% thin
     runTreeThin <- run[["treeThin"]] %||% treeThin
     treeEvery   <- max(1L, as.integer(runTreeThin / runThin))
+    # Logged samples are named by iteration, which dates the change of thin
+    iters <- suppressWarnings(as.numeric(rownames(samples)))
+    if (length(iters) && length(startEvery) == 1L && startEvery != treeEvery) {
+      row <- seq_along(iters)
+      atStart <- cumprod(iters == iters[[1]] + (row - 1) * posterior$mcmc$thin)
+      treeRow <- row %% ifelse(atStart == 1, startEvery, treeEvery) == 0
+      if (isTRUE(sum(treeRow) == nTree)) {
+        return(sum(treeRow[seq_len(min(bi, length(row)))]))
+      }
+    }
     as.integer(floor(bi / treeEvery))
   }
 
@@ -281,7 +297,8 @@ AutoBurnin <- function(posterior,
 
     filteredRuns <- lapply(posterior$per_run, function(r) {
       keep <- .KeepAfter(bi, nrow(r$samples))
-      treeKeep <- .KeepAfter(TreeBurnin(r), length(r$trees))
+      treeBi <- TreeBurnin(r$samples, length(r$trees), r)
+      treeKeep <- .KeepAfter(treeBi, length(r$trees))
       list(
         samples = r$samples[keep, , drop = FALSE],
         trees = r$trees[treeKeep],
@@ -299,7 +316,8 @@ AutoBurnin <- function(posterior,
     )
   } else {
     keep <- .KeepAfter(bi, nrow(posterior$samples))
-    treeKeep <- .KeepAfter(TreeBurnin(), length(posterior$trees))
+    treeBi <- TreeBurnin(posterior$samples, length(posterior$trees))
+    treeKeep <- .KeepAfter(treeBi, length(posterior$trees))
     list(
       samples = posterior$samples[keep, , drop = FALSE],
       trees = posterior$trees[treeKeep],

@@ -38,7 +38,9 @@
 
   bulkRhat <- .RhatClassical(.ZScale(splits))
   tailRhat <- .RhatClassical(.ZScale(.FoldDraws(splits)))
-  max(bulkRhat, tailRhat)
+  rhats <- c(bulkRhat, tailRhat)
+  # Folded draws can be constant (NA) where the bulk draws are stuck apart
+  if (Inf %in% rhats) Inf else max(rhats)
 }
 
 
