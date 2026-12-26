@@ -1,5 +1,5 @@
 # Tests for dev/rb-equivalence/R/gate.R (agent-issues/MkPrime#216), on
-# synthetic chains. Needs only testthat, posterior and coda.
+# synthetic chains. Needs only testthat, posterior, coda and TreeTools.
 #
 # Usage:
 #   Rscript -e 'testthat::test_file("dev/rb-equivalence/tests/test-gate.R")'
@@ -190,4 +190,144 @@ test_that("differing constant chains FAIL on mean shift (RB-247)", {
 
 test_that("a varying chain is not treated as constant", {
   expect_null(ConstantParam(IidRuns(2, 100), IidRuns(2, 100)))
+})
+
+# --- Scale test (agent-issues/MkPrime#518, RB-241) -------------------------
+
+LogNormalRuns <- function(n, sdlog) lapply(1:2, function(i) rlnorm(n, 0, sdlog))
+
+test_that("a 1.5-fold log-SD ratio fails on scale alone (RB-241)", {
+  set.seed(241)
+  for (i in 1:10) {
+    g <- GateParam(LogNormalRuns(2000, 1.5), LogNormalRuns(2000, 1), 1.025, 256,
+                   logScale = TRUE, nTests = 15L)
+    expect_identical(g$verdict, "FAIL")
+    expect_match(g$reasons, "scale_shift")
+  }
+  expect_equal(g$spread_ratio, 1.5, tolerance = 0.1)
+})
+
+test_that("the scale test has power 0.8 at the ratio it reports", {
+  set.seed(80)
+  hits <- replicate(300, {
+    ScaleShiftTest(lapply(IidRuns(2, 500), `*`, 1.135), IidRuns(2, 500),
+                   nTests = 15L)[c("shifted", "mdd")]
+  })
+  expect_equal(mean(unlist(hits["mdd", ])), 1.135, tolerance = 0.01)
+  expect_gt(mean(unlist(hits["shifted", ])), 0.7)
+  expect_lt(mean(unlist(hits["shifted", ])), 0.9)
+})
+
+test_that("the scale test ignores location, but not tail weight", {
+  set.seed(3)
+  moved <- ScaleShiftTest(IidRuns(2, 2000, mu = 5), IidRuns(2, 2000), nTests = 15L)
+  expect_false(moved$shifted)
+  t3 <- lapply(1:2, function(i) rt(2000, 3) / sqrt(3))
+  expect_true(ScaleShiftTest(t3, IidRuns(2, 2000), nTests = 15L)$shifted)
+})
+
+test_that("a scale test too weak to see its tolerance is UNDERPOWERED", {
+  set.seed(4)
+  runs <- list(IidRuns(2, 1000), IidRuns(2, 1000))
+  g <- GateParam(runs[[1]], runs[[2]], 1.025, 256, nTests = 15L,
+                 scaleTolerance = 1.02)
+  expect_identical(g$verdict, "UNDERPOWERED")
+  expect_identical(g$reasons, "scale_power")
+  expect_match(DescribeRow(cbind(param = "x", g)), "tolerance 1.02")
+  expect_error(ScaleShiftTest(runs[[1]], runs[[2]], tolerance = 0.25), "ratio")
+})
+
+# --- Split frequencies (agent-issues/MkPrime#518, RB-240) ------------------
+
+Read <- function(...) lapply(c(...), function(x) ape::read.tree(text = x))
+cherry12 <- "(((t1,t2),t3),((t4,t5),(t6,t7)));"
+cherry13 <- "(((t1,t3),t2),((t4,t5),(t6,t7)));"
+cherry23 <- "(((t2,t3),t1),((t4,t5),(t6,t7)));"
+TreeRuns <- function(shapes, prob, n = 1000) {
+  lapply(1:2, function(i) shapes[sample.int(length(shapes), n, TRUE, prob)])
+}
+SplitGate <- function(mk, rb, ...) SplitFreqTest(SplitIndicators(mk, rb), ...)
+
+test_that("swapped cherry tips fail although CID to the median agrees (RB-240)", {
+  set.seed(240)
+  mk <- TreeRuns(Read(cherry12, cherry23), c(0.6, 0.4))
+  rb <- TreeRuns(Read(cherry12, cherry13), c(0.6, 0.4))
+  Cid <- function(runs) lapply(runs, function(trees) {
+    vapply(trees, function(tree) {
+      1 - ape::is.monophyletic(tree, c("t1", "t2"))
+    }, double(1))
+  })
+  cid <- GateParam(Cid(mk), Cid(rb), 1.025, 256, nTests = 15L)
+  expect_identical(cid$verdict, "PASS")
+
+  splits <- SplitGate(mk, rb)
+  expect_setequal(splits$split, c("t1+t2", "t1+t3", "t2+t3"))
+  expect_setequal(splits$split[splits$shifted], c("t1+t3", "t2+t3"))
+  expect_identical(splits$mkp_freq[splits$split == "t1+t3"], 0)
+  row <- SplitRow(splits, 0.125)
+  expect_identical(row$verdict, "FAIL")
+  expect_match(DescribeRow(cbind(param = "split_frequencies", row)),
+               "split t[12]\\+t3: MkPrime - RevBayes frequency [+-]0\\.[34]")
+})
+
+test_that("tip order and rooting do not affect splits", {
+  set.seed(5)
+  shapes <- Read(cherry12, cherry13)
+  redrawn <- Read("((t7,t6),(t5,t4),(t3,(t2,t1)));", "(t2,((t3,t1),((t6,t7),(t5,t4))));")
+  pick <- sample.int(2, 1000, TRUE)
+  splits <- SplitGate(list(redrawn[pick]), list(shapes[pick]))
+  expect_setequal(splits$split, c("t1+t2", "t1+t3"))
+  expect_equal(splits$delta_freq, c(0, 0))
+  expect_error(SplitGate(list(Read("((t1,t2),(t3,t8),t4);")), list(shapes)),
+               "Tip labels differ")
+})
+
+test_that("samplers fixed on different trees fail; on the same tree pass", {
+  fixed <- function(x) TreeRuns(Read(x), 1, n = 100)
+  apart <- SplitGate(fixed(cherry12), fixed(cherry13))
+  expect_identical(SplitRow(apart, 0.125)$verdict, "FAIL")
+  same <- SplitGate(fixed(cherry12), fixed(cherry12))
+  expect_identical(nrow(same), 0L)
+  expect_identical(SplitRow(same, 0.125)$verdict, "PASS")
+})
+
+test_that("a split one sampler never leaves borrows its slowest known ESS", {
+  runs <- lapply(1:2, function(i) cbind(a = rep(TRUE, 400), b = rep(c(TRUE, FALSE), each = 200)))
+  ess <- SplitEss(runs, treeEss = 300)
+  expect_lt(ess[[2]], 50)
+  expect_identical(ess[[1]], ess[[2]])
+  expect_identical(SplitEss(lapply(runs, function(x) x[, "a", drop = FALSE]), 300), 300)
+})
+
+test_that("runs that disagree about a split are UNDERPOWERED, not PASS", {
+  stuck <- list(Read(cherry12)[rep(1, 500)], Read(cherry13)[rep(1, 500)])
+  set.seed(6)
+  row <- SplitRow(SplitGate(stuck, TreeRuns(Read(cherry12, cherry13), c(0.5, 0.5))), 0.125)
+  expect_identical(row$verdict, "UNDERPOWERED")
+  expect_identical(row$reasons, "split_power")
+})
+
+test_that("GateCell gates every scalar, CID and the splits together", {
+  set.seed(7)
+  Scalars <- function(sd = 1) lapply(1:2, function(i) {
+    draws <- lapply(ExpectedScalars, function(p) {
+      rlnorm(1000, 0, if (p == "rate_loss") sd else 1)
+    })
+    setNames(as.data.frame(draws), ExpectedScalars)
+  })
+  shapes <- Read(cherry12, cherry13)
+  trees <- TreeRuns(shapes, c(0.6, 0.4))
+  trees2 <- TreeRuns(shapes, c(0.6, 0.4))
+  Cell <- function(sd) {
+    GateCell(Scalars(sd), Scalars(), IidRuns(2, 1000), IidRuns(2, 1000),
+             trees, trees2, targetRhat = 1.025, targetEss = 256)$gate
+  }
+  same <- Cell(1)
+  expect_identical(same$param,
+                   c(ExpectedScalars, "cid_to_median", "split_frequencies"))
+  expect_true(all(same$verdict == "PASS"))
+  wider <- Cell(1.5)
+  expect_identical(wider$param[wider$verdict == "FAIL"], "rate_loss")
+  expect_match(DescribeRow(wider[wider$param == "rate_loss", ]),
+               "spread 1\\.[45].x", all = FALSE)
 })

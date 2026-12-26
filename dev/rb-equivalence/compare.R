@@ -4,7 +4,7 @@
 # Usage:
 #   Rscript dev/rb-equivalence/compare.R <pid> <model> \
 #     [--target-rhat=1.025] [--target-ess=256] [--tolerance=0.25] [--alpha=0.05]
-#     [--max-trees=256] [--out-dir=dev/rb-equivalence/out]
+#     [--scale-tolerance=1.25] [--split-tolerance=0.125] [--max-trees=256] [--out-dir=dev/rb-equivalence/out]
 #
 # --max-trees caps the trees per source used to pick the pooled median tree
 # and to report tree ESS; both are quadratic in the pool. CID to that median
@@ -13,16 +13,25 @@
 # rarely give a tree ESS above N, so a lower cap would hide whether a
 # source reached the target.
 #
-# Loads mkprime_<pid>_<model>.rds and rb_<pid>_<model>.rds. For each scalar
-# parameter and for CID to the pooled median tree, GateParam() (R/gate.R)
-# checks each sampler's own convergence, cross-sampler rank-normalised R-hat,
-# and a standardised mean-difference test (family-wise `alpha`); a cell that
-# could miss a `tolerance`-SD shift is UNDERPOWERED, not PASS. CID to the
-# median is gated like a scalar (own ESS > --target-ess and R-hat <
+# Loads mkprime_<pid>_<model>.rds and rb_<pid>_<model>.rds. GateCell()
+# (R/gate.R) checks, for each scalar parameter and for CID to the pooled median
+# tree, each sampler's own convergence, cross-sampler rank-normalised R-hat, a
+# standardised mean difference and the ratio of the two posteriors' spreads;
+# and, by tip name, the frequency of every split. `alpha` is the family-wise
+# false-FAIL rate of those mean, spread and split tests together.
+#
+# A test that could miss a difference of its tolerance makes the cell
+# UNDERPOWERED, not PASS: `tolerance` posterior SDs between means, a
+# `scale-tolerance`-fold ratio of spreads (log scale for the scalars), or
+# `split-tolerance` between a split's two frequencies. The default 0.125 is
+# 0.25 SD of a split present in half of all trees.
+#
+# CID to the median is gated like a scalar (own ESS > --target-ess and R-hat <
 # --target-rhat, so tree convergence does gate); the Frechet tree ESS per
 # source is reported only.
-# Writes one row per (param) to out/summary.csv and one row per (source)
-# to out/summary_tree.csv. Exit status: 0 PASS, 1 FAIL, 2 UNDERPOWERED,
+# Writes one row per (param) to out/summary.csv, one row per (source) to
+# out/summary_tree.csv and one row per split to out/splits_<pid>_<model>.csv.
+# Exit status: 0 PASS, 1 FAIL, 2 UNDERPOWERED,
 # 3 ERROR (the script itself failed: no verdict; the message is appended to
 # out/summary_errors.csv).
 
@@ -64,6 +73,7 @@ source(file.path(script_dir, "R", "utils.R"))
 source(file.path(script_dir, "R", "gate.R"))
 
 opt <- list(target_rhat = 1.025, target_ess = 256, tolerance = 0.25,
+            scale_tolerance = 1.25, split_tolerance = 0.125,
             alpha = 0.05, max_trees = 256,
             out_dir = file.path(script_dir, "out"))
 # target_rhat = 1.025 is the canonical equivalence threshold. Cross-sampler
@@ -78,6 +88,8 @@ for (a in args[-(1:2)]) {
 opt$target_rhat <- as.numeric(opt$target_rhat)
 opt$target_ess <- as.numeric(opt$target_ess)
 opt$tolerance <- as.numeric(opt$tolerance)
+opt$scale_tolerance <- as.numeric(opt$scale_tolerance)
+opt$split_tolerance <- as.numeric(opt$split_tolerance)
 opt$alpha <- as.numeric(opt$alpha)
 opt$max_trees <- as.integer(opt$max_trees)
 
@@ -141,7 +153,6 @@ if (is.null(mk_scalar_per_run) || !length(mk_scalar_per_run)) {
 }
 AssertScalarsPresent(mk_scalar_per_run, "mkprime")
 AssertScalarsPresent(rb$per_run_scalars, "rb")
-scalar_cols <- ExpectedScalars
 
 # --- Subsample trees to common N per source (bounds the median's O(N^2)) ---
 
@@ -180,20 +191,13 @@ CidToMedian <- function(trs) {
 mkCid <- lapply(mk_trees, CidToMedian)
 rbCid <- lapply(rb$per_run_trees, CidToMedian)
 
-# --- Gate: per-sampler convergence, cross R-hat, mean shift ---------------
+# --- Gate -----------------------------------------------------------------
 
-gate <- do.call(rbind, c(
-  lapply(scalar_cols, function(p) {
-    GateParam(lapply(mk_scalar_per_run, `[[`, p),
-              lapply(rb$per_run_scalars, `[[`, p),
-              opt$target_rhat, opt$target_ess,
-              logScale = p %in% LogScaleScalars, alpha = opt$alpha,
-              nTests = length(scalar_cols) + 1L, tolerance = opt$tolerance)
-  }),
-  list(GateParam(mkCid, rbCid, opt$target_rhat, opt$target_ess,
-                 alpha = opt$alpha, nTests = length(scalar_cols) + 1L,
-                 tolerance = opt$tolerance))
-))
+cell <- GateCell(mk_scalar_per_run, rb$per_run_scalars, mkCid, rbCid,
+                 mk_trees, rb$per_run_trees, opt$target_rhat, opt$target_ess,
+                 alpha = opt$alpha, tolerance = opt$tolerance,
+                 scaleTolerance = opt$scale_tolerance,
+                 splitTolerance = opt$split_tolerance)
 
 # --- Tree ESS per source (reporting only) ---------------------------------
 
@@ -222,8 +226,7 @@ mkRunEss <- mk$posterior$mcmc$minEss %||% opt$target_ess
 wallRbEst <- rb$wall_total * mkRunEss / rb$diag_scalar$minEss
 rows <- data.frame(
   pid = pid, model = model,
-  param = c(scalar_cols, "cid_to_median"),
-  gate,
+  cell$gate,
   wall_mkp = mk$wall_to_target %||% NA_real_,
   wall_mkp_tree_target_est = mk$wall_to_tree_target_estimated %||% NA_real_,
   wall_rb_est = wallRbEst,
@@ -244,9 +247,10 @@ tree_rows <- data.frame(
 )
 
 cat(sprintf(paste0(
-  "\n=== summary: tolerance %.2f SD, family-wise alpha %.3f over %d params, ",
-  "target R-hat < %.3f, ESS > %g ===\n"),
-  opt$tolerance, opt$alpha, nrow(rows), opt$target_rhat, opt$target_ess))
+  "\n=== summary: tolerance %.2f SD, %.2fx spread, %.3f split frequency; ",
+  "family-wise alpha %.3f; target R-hat < %.3f, ESS > %g ===\n"),
+  opt$tolerance, opt$scale_tolerance, opt$split_tolerance, opt$alpha,
+  opt$target_rhat, opt$target_ess))
 print(rows, row.names = FALSE, digits = 4)
 cat("\n=== tree ESS per source ===\n")
 print(tree_rows, row.names = FALSE, digits = 4)
@@ -255,26 +259,32 @@ print(tree_rows, row.names = FALSE, digits = 4)
 
 AppendCsv(rows, file.path(opt$out_dir, "summary.csv"))
 AppendCsv(tree_rows, file.path(opt$out_dir, "summary_tree.csv"))
+write.csv(cell$splits, row.names = FALSE,
+          file.path(opt$out_dir, sprintf("splits_%s_%s.csv", pid, model)))
 
 cat(sprintf("\n[compare] Updated %s and summary_tree.csv\n",
             file.path(opt$out_dir, "summary.csv")))
 
 # --- Exit status: 0 PASS, 1 FAIL, 2 UNDERPOWERED; no exemptions -----------
 
+ReportRows <- function(rows) {
+  for (i in seq_len(nrow(rows))) {
+    cat(paste0("  ", DescribeRow(rows[i, ]), "\n"), sep = "")
+  }
+}
 failed <- rows[rows$verdict == "FAIL", ]
 if (nrow(failed)) {
-  cat(sprintf("\n[compare] FAIL: %s\n",
-              paste0(failed$param, " (", failed$reasons, ")", collapse = ", ")))
+  cat("\n[compare] FAIL\n")
+  ReportRows(failed)
   quit(status = 1L)
 }
 weak <- rows[rows$verdict == "UNDERPOWERED", ]
 if (nrow(weak)) {
-  cat(sprintf(paste0(
-    "\n[compare] UNDERPOWERED: %s cannot detect a %.2f-SD shift ",
-    "(smallest detectable: %s); run both samplers longer.\n"),
-    paste(weak$param, collapse = ", "), opt$tolerance,
-    paste(sprintf("%.2f", weak$mdd_sd), collapse = ", ")))
+  cat("\n[compare] UNDERPOWERED: run both samplers longer\n")
+  ReportRows(weak)
   quit(status = 2L)
 }
-cat(sprintf("\n[compare] PASS: no shift of %.2f SD or more on any parameter\n",
-            opt$tolerance))
+cat(sprintf(paste0(
+  "\n[compare] PASS: no difference found, by tests able to see %.2f SD ",
+  "between means, a %.2fx ratio of spreads and %.3f in a split's frequency\n"),
+  opt$tolerance, opt$scale_tolerance, opt$split_tolerance))

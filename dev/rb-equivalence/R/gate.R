@@ -1,6 +1,7 @@
 # Equivalence gate for the MkPrime vs RevBayes oracle harness
-# (agent-issues/MkPrime#216). Depends only on `posterior`, so it can be tested
-# and applied to recorded rds without building MkPrime.
+# (agent-issues/MkPrime#216). Depends only on `posterior`, plus `TreeTools` to
+# read splits from trees, so it can be tested and applied to recorded rds
+# without building MkPrime.
 
 # Every scalar both samplers must log. A missing column is an error, never a
 # silently smaller comparison.
@@ -73,7 +74,7 @@ SamplerConvergence <- function(chains, targetRhat, targetEss) {
 #'
 #' @param mkChains,rbChains Lists of numeric vectors, one per run.
 #' @param logScale Compare on the log scale (strictly positive parameters).
-#' @param alpha Family-wise false-fail rate over `nTests` parameters.
+#' @param alpha Family-wise false-fail rate over `nTests` tests.
 MeanShiftTest <- function(mkChains, rbChains, logScale = FALSE,
                           alpha = 0.05, nTests = 1L, power = 0.8,
                           tolerance = 0.25) {
@@ -100,6 +101,219 @@ MeanShiftTest <- function(mkChains, rbChains, logScale = FALSE,
        underpowered = !is.finite(mdd) || mdd > tolerance)
 }
 
+#' Mean absolute deviation from the median, logged, with its Monte Carlo SE.
+#'
+#' The SE uses the draws' own absolute deviations, so it reflects both their
+#' autocorrelation and the weight of the tails. The type-1 median is always a
+#' sampled value, so two equally common values do not give a zero SE.
+LogSpread <- function(mat) {
+  dev <- abs(mat - stats::quantile(mat, 0.5, type = 1, names = FALSE))
+  list(est = log(mean(dev)), se = posterior::mcse_mean(dev) / mean(dev))
+}
+
+#' Test for a difference in posterior spread between two samplers.
+#'
+#' `ratio` is MkPrime's mean absolute deviation from its median over
+#' RevBayes'. For posteriors of the same shape this is the ratio of their SDs;
+#' unlike an SD ratio, its SE needs only a finite variance and it also responds
+#' to heavier tails at equal SD. Fails when |z| of the log ratio exceeds the
+#' Bonferroni-corrected critical value. `mdd` is the smallest ratio (> 1)
+#' detected with probability `power`, so `mdd > tolerance` is underpowered.
+#'
+#' @inheritParams MeanShiftTest
+#' @param logScale Compare logged draws: the ratio is then between log-SDs.
+#' @param tolerance Numeric > 1 giving the ratio the test must be able to see.
+ScaleShiftTest <- function(mkChains, rbChains, logScale = FALSE,
+                           alpha = 0.05, nTests = 1L, power = 0.8,
+                           tolerance = 1.25) {
+  if (tolerance <= 1) stop("Scale tolerance is a ratio and must exceed 1")
+  if (logScale) {
+    mkChains <- lapply(mkChains, log)
+    rbChains <- lapply(rbChains, log)
+  }
+  mk <- LogSpread(DrawsMatrix(mkChains))
+  rb <- LogSpread(DrawsMatrix(rbChains))
+  logRatio <- mk$est - rb$est
+  se <- sqrt(mk$se^2 + rb$se^2)
+  z <- logRatio / se
+  zCrit <- stats::qnorm(1 - alpha / (2 * nTests))
+  mdd <- exp((zCrit + stats::qnorm(power)) * se)
+  list(ratio = exp(logRatio), z = z, zCrit = zCrit, mdd = mdd,
+       shifted = !is.finite(z) || abs(z) > zCrit,
+       underpowered = !is.finite(mdd) || mdd > tolerance)
+}
+
+#' Splits of every tree in one run, keyed by tip name.
+#'
+#' @param trees List of `phylo` objects.
+#' @param tips Character vector fixing the tip order the keys refer to.
+#' @return List: `tree`, the index of the tree holding each split; `key`, a
+#' string of `0`/`1` per tip, `0` for `tips[[1]]`; `n`, the number of trees.
+TreeSplits <- function(trees, tips) {
+  # In chunks: a long RevBayes run holds millions of splits.
+  chunks <- split(seq_along(trees), (seq_along(trees) - 1L) %/% 5000L)
+  perChunk <- lapply(chunks, function(i) {
+    splits <- lapply(i, function(j) {
+      tree <- trees[[j]]
+      if (!setequal(tree$tip.label, tips)) {
+        stop("Tip labels differ between trees: ",
+             paste(union(setdiff(tree$tip.label, tips),
+                         setdiff(tips, tree$tip.label)), collapse = ", "))
+      }
+      as.logical(TreeTools::as.Splits(tree, tipLabels = tips))
+    })
+    nSplits <- vapply(splits, NROW, integer(1))
+    members <- do.call(rbind, splits)
+    dimnames(members) <- NULL
+    members <- members != members[, 1]
+    size <- rowSums(members)
+    informative <- size > 1L & size < length(tips) - 1L
+    bits <- as.data.frame(members[informative, , drop = FALSE] + 0L)
+    list(tree = rep(i, nSplits)[informative],
+         key = do.call(paste0, unname(as.list(bits))))
+  })
+  list(tree = unlist(lapply(perChunk, `[[`, "tree"), use.names = FALSE),
+       key = unlist(lapply(perChunk, `[[`, "key"), use.names = FALSE),
+       n = length(trees))
+}
+
+#' Which trees hold each split whose frequency is worth comparing.
+#'
+#' @param mkTrees,rbTrees Lists of runs, each a list of `phylo` objects.
+#' @param minFreq Splits are kept if their frequency, averaged over the two
+#' samplers with equal weight, is in `[minFreq, 1 - minFreq]`. Any split whose
+#' frequencies differ by `2 * minFreq` or more is therefore kept.
+#' @return List of `mk` and `rb`, each a list of trees x splits logical matrices
+#' (one per run), whose column names give the tips on the split's smaller side.
+SplitIndicators <- function(mkTrees, rbTrees, minFreq = 0.05) {
+  tips <- sort(mkTrees[[1]][[1]]$tip.label)
+  SamplerSplits <- function(runs) {
+    nMin <- min(lengths(runs))
+    lapply(runs, function(trees) TreeSplits(Subsample(trees, nMin), tips))
+  }
+  mk <- SamplerSplits(mkTrees)
+  rb <- SamplerSplits(rbTrees)
+  keys <- unique(unlist(lapply(c(mk, rb), function(run) unique(run$key))))
+  Freq <- function(runs) {
+    perRun <- lapply(runs, function(run) {
+      tabulate(match(run$key, keys), length(keys)) / run$n
+    })
+    Reduce(`+`, perRun) / length(runs)
+  }
+  pooled <- (Freq(mk) + Freq(rb)) / 2
+  # Tolerance: frequencies are sums of binary fractions.
+  keys <- keys[pooled > minFreq - 1e-9 & pooled < 1 - minFreq + 1e-9]
+  labels <- vapply(strsplit(keys, "", fixed = TRUE), function(bits) {
+    inside <- bits == "1"
+    if (2L * sum(inside) > length(bits)) inside <- !inside
+    paste(tips[inside], collapse = "+")
+  }, character(1))
+  Indicators <- function(run) {
+    out <- matrix(FALSE, run$n, length(keys), dimnames = list(NULL, labels))
+    column <- match(run$key, keys)
+    kept <- !is.na(column)
+    out[cbind(run$tree[kept], column[kept])] <- TRUE
+    out
+  }
+  list(mk = lapply(mk, Indicators), rb = lapply(rb, Indicators))
+}
+
+#' Effective sample size of each split's presence/absence trace.
+#'
+#' A sampler that always, or never, has a split says nothing about how fast it
+#' mixes over that split, so it is given the smallest ESS seen elsewhere: over
+#' its other splits and `treeEss`.
+SplitEss <- function(runs, treeEss = NA_real_) {
+  nDraws <- sum(vapply(runs, nrow, integer(1)))
+  ess <- vapply(seq_len(ncol(runs[[1]])), function(j) {
+    posterior::ess_mean(do.call(cbind, lapply(runs, function(x) x[, j] + 0)))
+  }, double(1))
+  known <- c(ess, treeEss)
+  known <- known[is.finite(known)]
+  ess[!is.finite(ess)] <- if (length(known)) min(known) else NA_real_
+  pmin(ess, nDraws)
+}
+
+#' Compare the frequency of each split between two samplers.
+#'
+#' z = (freq_mk - freq_rb) / SE, where the SE takes both samplers to share the
+#' mean of the two frequencies and allows for autocorrelation through each
+#' split's own ESS. `mdd` is the smallest frequency difference detected with
+#' probability `power`.
+#'
+#' @param indicators List returned by `SplitIndicators()`.
+#' @param alpha Family-wise false-fail rate over all splits compared.
+#' @param tolerance Frequency difference the test must be able to see.
+#' @param mkTreeEss,rbTreeEss Numeric giving the ESS of each sampler's trees,
+#' used for a split that one sampler never gains or loses.
+#' @return Data frame, one row per split.
+SplitFreqTest <- function(indicators, alpha = 0.05, power = 0.8,
+                          tolerance = 0.125, mkTreeEss = NA_real_,
+                          rbTreeEss = NA_real_) {
+  Freq <- function(runs) colMeans(do.call(rbind, runs))
+  mkFreq <- Freq(indicators$mk)
+  rbFreq <- Freq(indicators$rb)
+  mkEss <- SplitEss(indicators$mk, mkTreeEss)
+  rbEss <- SplitEss(indicators$rb, rbTreeEss)
+  pooled <- (mkFreq + rbFreq) / 2
+  se <- sqrt(pooled * (1 - pooled) * (1 / mkEss + 1 / rbEss))
+  z <- (mkFreq - rbFreq) / se
+  zCrit <- stats::qnorm(1 - alpha / (2 * max(1L, length(z))))
+  mdd <- (zCrit + stats::qnorm(power)) * se
+  data.frame(
+    split = as.character(colnames(indicators$mk[[1]])),
+    mkp_freq = mkFreq, rb_freq = rbFreq, delta_freq = mkFreq - rbFreq,
+    mkp_ess = mkEss, rb_ess = rbEss,
+    z = z, z_crit = rep(zCrit, length(z)), mdd_freq = mdd,
+    shifted = !is.finite(z) | abs(z) > zCrit,
+    underpowered = !is.finite(mdd) | mdd > tolerance,
+    row.names = NULL, stringsAsFactors = FALSE
+  )
+}
+
+#' Gate row, every column `NA` unless given.
+GateRow <- function(...) {
+  row <- list(
+    mkp_rhat = NA_real_, mkp_ess = NA_real_, rb_rhat = NA_real_,
+    rb_ess = NA_real_, cross_rhat = NA_real_, scale = NA_character_,
+    delta_sd = NA_real_, z = NA_real_, z_crit = NA_real_, mdd_sd = NA_real_,
+    tolerance_sd = NA_real_, spread_ratio = NA_real_, spread_z = NA_real_,
+    mdd_ratio = NA_real_, tolerance_ratio = NA_real_, n_splits = NA_integer_,
+    worst_split = NA_character_, delta_freq = NA_real_, mdd_freq = NA_real_,
+    tolerance_freq = NA_real_, verdict = NA_character_, reasons = NA_character_
+  )
+  given <- list(...)
+  stopifnot(names(given) %in% names(row))
+  row[names(given)] <- given
+  as.data.frame(row, stringsAsFactors = FALSE)
+}
+
+#' One gate row summarizing every split compared: the most extreme split if any
+#' differs, otherwise the one whose frequency is least precisely compared.
+#'
+#' With no split to compare, no frequency differs by twice the `minFreq` given
+#' to `SplitIndicators()`, so the row is a PASS.
+#' @param splits Data frame returned by `SplitFreqTest()`.
+SplitRow <- function(splits, tolerance) {
+  if (!nrow(splits)) {
+    return(GateRow(n_splits = 0L, tolerance_freq = tolerance,
+                   verdict = "PASS", reasons = ""))
+  }
+  failed <- any(splits$shifted)
+  weak <- any(splits$underpowered)
+  extremity <- if (failed) abs(splits$z) else splits$mdd_freq
+  extremity[is.na(extremity)] <- Inf
+  worst <- splits[which.max(extremity), ]
+  GateRow(
+    mkp_ess = min(splits$mkp_ess), rb_ess = min(splits$rb_ess),
+    z = worst$z, z_crit = worst$z_crit, n_splits = nrow(splits),
+    worst_split = worst$split, delta_freq = worst$delta_freq,
+    mdd_freq = worst$mdd_freq, tolerance_freq = tolerance,
+    verdict = if (failed) "FAIL" else if (weak) "UNDERPOWERED" else "PASS",
+    reasons = if (failed) "split_frequency" else if (weak) "split_power" else ""
+  )
+}
+
 #' Gate row for a parameter that never moves in either sampler (e.g. CID to
 #' the median is identically 0 when every sampled tree is the median), where
 #' R-hat, ESS and the pooled SD are all undefined. Identical constants are a
@@ -112,15 +326,11 @@ ConstantParam <- function(mkChains, rbChains, logScale = FALSE) {
   isConst <- function(x) length(x) > 0L && all(is.finite(x)) && all(x == x[[1]])
   if (!isConst(mkDraws) || !isConst(rbDraws)) return(NULL)
   same <- mkDraws[[1]] == rbDraws[[1]]
-  data.frame(
-    mkp_rhat = NA_real_, mkp_ess = NA_real_, rb_rhat = NA_real_,
-    rb_ess = NA_real_, cross_rhat = NA_real_,
+  GateRow(
     scale = if (logScale) "log" else "raw",
     delta_sd = if (same) 0 else Inf, z = if (same) 0 else Inf,
-    z_crit = NA_real_, mdd_sd = NA_real_, tolerance_sd = NA_real_,
     verdict = if (same) "PASS" else "FAIL",
-    reasons = if (same) "" else "mean_shift",
-    stringsAsFactors = FALSE
+    reasons = if (same) "" else "mean_shift"
   )
 }
 
@@ -128,15 +338,16 @@ ConstantParam <- function(mkChains, rbChains, logScale = FALSE) {
 #'
 #' In order: each sampler's own convergence (on all its post-burn-in draws),
 #' cross-sampler rank-normalised R-hat (chains thinned to a common length so
-#' neither sampler dominates), and the mean-shift test. `verdict` is "FAIL" if
-#' any check fails, else "UNDERPOWERED" if the mean-shift test could miss a
-#' `tolerance`-SD shift, else "PASS".
+#' neither sampler dominates), the mean-shift test and the scale test.
+#' `verdict` is "FAIL" if any check fails, else "UNDERPOWERED" if either test
+#' could miss a difference of its tolerance, else "PASS"; `reasons` says which.
 #'
 #' @param mkChains,rbChains Lists of numeric vectors, one per run.
+#' @param nTests Number of tests sharing `alpha`; this function makes two.
 #' @return One-row data frame.
 GateParam <- function(mkChains, rbChains, targetRhat, targetEss,
                       logScale = FALSE, alpha = 0.05, nTests = 1L,
-                      tolerance = 0.25) {
+                      tolerance = 0.25, scaleTolerance = 1.25) {
   constant <- ConstantParam(mkChains, rbChains, logScale)
   if (!is.null(constant)) return(constant)
   mkConv <- SamplerConvergence(mkChains, targetRhat, targetEss)
@@ -148,28 +359,108 @@ GateParam <- function(mkChains, rbChains, targetRhat, targetEss,
   crossOk <- is.finite(crossRhat) && crossRhat < targetRhat
   shift <- MeanShiftTest(mkChains, rbChains, logScale = logScale,
                          alpha = alpha, nTests = nTests, tolerance = tolerance)
+  spread <- ScaleShiftTest(mkChains, rbChains, logScale = logScale,
+                           alpha = alpha, nTests = nTests,
+                           tolerance = scaleTolerance)
 
-  reasons <- c(
+  failures <- c(
     if (!mkConv$passed) "mkprime_unconverged",
     if (!rbConv$passed) "rb_unconverged",
     if (!crossOk) "cross_rhat",
-    if (shift$shifted) "mean_shift"
+    if (shift$shifted) "mean_shift",
+    if (spread$shifted) "scale_shift"
   )
-  verdict <- if (length(reasons)) "FAIL" else if (shift$underpowered) {
+  weaknesses <- c(
+    if (shift$underpowered) "mean_power",
+    if (spread$underpowered) "scale_power"
+  )
+  verdict <- if (length(failures)) "FAIL" else if (length(weaknesses)) {
     "UNDERPOWERED"
   } else "PASS"
 
-  data.frame(
+  GateRow(
     mkp_rhat = mkConv$rhat, mkp_ess = mkConv$ess,
     rb_rhat = rbConv$rhat, rb_ess = rbConv$ess,
     cross_rhat = crossRhat,
     scale = if (logScale) "log" else "raw",
     delta_sd = shift$delta, z = shift$z, z_crit = shift$zCrit,
     mdd_sd = shift$mdd, tolerance_sd = tolerance,
+    spread_ratio = spread$ratio, spread_z = spread$z,
+    mdd_ratio = spread$mdd, tolerance_ratio = scaleTolerance,
     verdict = verdict,
-    reasons = paste(reasons, collapse = ";"),
-    stringsAsFactors = FALSE
+    reasons = paste(if (length(failures)) failures else weaknesses,
+                    collapse = ";")
   )
+}
+
+#' Gate a whole cell: every scalar, CID to the median tree, and every split.
+#'
+#' `alpha` bounds the chance that any test fails two samplers with the same
+#' posterior. A third goes to each kind of test (mean, scale, split frequency),
+#' so the number of splits does not affect the power of the other two.
+#'
+#' @param mkScalars,rbScalars Lists of data frames, one per run.
+#' @param mkCid,rbCid Lists of numeric vectors, one per run: CID to the median.
+#' @param mkTrees,rbTrees Lists of runs, each a list of `phylo` objects.
+#' @return List: `gate`, one row per parameter; `splits`, one row per split.
+GateCell <- function(mkScalars, rbScalars, mkCid, rbCid, mkTrees, rbTrees,
+                     targetRhat, targetEss, alpha = 0.05, tolerance = 0.25,
+                     scaleTolerance = 1.25, splitTolerance = 0.125) {
+  params <- c(ExpectedScalars, "cid_to_median")
+  Gate <- function(mkChains, rbChains, logScale) {
+    GateParam(mkChains, rbChains, targetRhat, targetEss, logScale = logScale,
+              alpha = alpha, nTests = 3L * length(params),
+              tolerance = tolerance, scaleTolerance = scaleTolerance)
+  }
+  scalarRows <- lapply(ExpectedScalars, function(p) {
+    Gate(lapply(mkScalars, `[[`, p), lapply(rbScalars, `[[`, p),
+         p %in% LogScaleScalars)
+  })
+  cidRow <- Gate(mkCid, rbCid, FALSE)
+  indicators <- SplitIndicators(mkTrees, rbTrees,
+                                minFreq = min(0.05, splitTolerance / 2))
+  splits <- SplitFreqTest(indicators, alpha = alpha / 3,
+                          tolerance = splitTolerance,
+                          mkTreeEss = cidRow$mkp_ess, rbTreeEss = cidRow$rb_ess)
+  rows <- c(scalarRows, list(cidRow, SplitRow(splits, splitTolerance)))
+  list(gate = data.frame(param = c(params, "split_frequencies"),
+                         do.call(rbind, rows), stringsAsFactors = FALSE),
+       splits = splits)
+}
+
+#' One line per reason a gate row did not pass, with the size of each
+#' difference, or of the smallest one detectable, against its tolerance.
+#' @param row One row of `GateCell()$gate`.
+DescribeRow <- function(row) {
+  Describe <- function(reason) switch(
+    reason,
+    mkprime_unconverged = sprintf("MkPrime R-hat %.3f, ESS %.0f",
+                                  row$mkp_rhat, row$mkp_ess),
+    rb_unconverged = sprintf("RevBayes R-hat %.3f, ESS %.0f",
+                             row$rb_rhat, row$rb_ess),
+    cross_rhat = sprintf("cross-sampler R-hat %.3f", row$cross_rhat),
+    mean_shift = sprintf("means differ by %+.3f SD (z = %.1f)",
+                         row$delta_sd, row$z),
+    scale_shift = sprintf("MkPrime spread %.2fx RevBayes' (z = %.1f)",
+                          row$spread_ratio, row$spread_z),
+    split_frequency = sprintf(
+      "split %s: MkPrime - RevBayes frequency %+.3f (z = %.1f)",
+      row$worst_split, row$delta_freq, row$z
+    ),
+    mean_power = sprintf("smallest detectable shift %.2f SD, tolerance %.2f",
+                         row$mdd_sd, row$tolerance_sd),
+    scale_power = sprintf(
+      "smallest detectable spread ratio %.2f, tolerance %.2f",
+      row$mdd_ratio, row$tolerance_ratio
+    ),
+    split_power = sprintf(
+      "split %s: smallest detectable frequency difference %.3f, tolerance %.3f",
+      row$worst_split, row$mdd_freq, row$tolerance_freq
+    )
+  )
+  reasons <- strsplit(row$reasons, ";", fixed = TRUE)[[1]]
+  paste0(row$param, " [", reasons, "]: ",
+         vapply(reasons, Describe, character(1), USE.NAMES = FALSE))
 }
 
 #' Stop unless the MkPrime run met the targets the gate applies: it must have
