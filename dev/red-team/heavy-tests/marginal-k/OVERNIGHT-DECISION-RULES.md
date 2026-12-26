@@ -68,8 +68,10 @@ and skip the rebuild entirely if `src/` is unchanged.
 > The current kernels are not implicated. They are tested against known targets in
 > `tests/testthat/`: `test-weighted-spr-invariance.R`,
 > `test-weighted-branch-invariance.R`, `test-weighted-subtree-swap-invariance.R`,
-> `test-gibbs-spr-invariance.R` and `test-gibbs-subtree-swap-invariance.R`; PR #488
-> adds likelihood-weighted (β = 1) gates. The moves-on overlap has not been rerun.
+> `test-gibbs-spr-invariance.R` and `test-gibbs-subtree-swap-invariance.R`. For
+> `weighted_spr`, `weighted_branch_scale` and `block_gibbs_branch` these test only
+> the prior (β = 0); PR #488, still open, would add β = 1 tests. None runs under
+> marginal_k. The moves-on overlap has not been rerun.
 
 **p-recheck (200k, gated 16x48):** marginal-p-ESS DROPPED to 45-72 (was 157-256 at
 80k); p d_sd swung 1.25/5.84/8.62 across cells purely from that ESS starvation;

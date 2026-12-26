@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # Checks the statistics and the move-flag guard of T-OVL-sampled-vs-marginal.R
-# (#719): false-FAIL rates under equal posteriors, power against unequal ones,
-# and every way a cell could wrongly read as PASS.
+# (#719): false-FAIL rates under equal posteriors, detection of unequal ones, and
+# results that must not read as PASS.
 #
 # Run from the repository root (about a minute; compiles nothing, runs no chain):
 #   Rscript dev/red-team/heavy-tests/test-ovl-gate.R
@@ -49,6 +49,7 @@ Compare <- function(x, y) {
       fail = r$status == "FAIL", pass = r$status == "PASS")
   })))
   r$pass <- r$pass == 1
+  r$fail <- r$fail == 1
   # Return:
   r
 }
@@ -81,6 +82,8 @@ null <- do.call(rbind, null)
 ok("mean test: false-FAIL rate below 1% in every case",
    all(null[, "mean"] < 0.01))
 ok("sd test: false-FAIL rate below 1% in every case", all(null[, "sd"] < 0.01))
+ok("gate at the grid's own critical value: false-FAIL rate at most 0.3%",
+   all(null[, "gate"] <= 0.003))
 ok("the simulation exposes an SE that assumes normal draws",
    all(null[grep("exponential|lognormal", rownames(null)), "gaussian"] > 0.03))
 
@@ -101,10 +104,10 @@ for (shape in c("normal", "gamma2", "exponential")) {
               100 * mean(wide$fail), 100 * mean(wide$pass)),
       sprintf("mean +%.2f SD: FAIL %.0f%%, PASS %.0f%%\n", MEAN_TOL,
               100 * mean(moved$fail), 100 * mean(moved$pass)), sep = "")
-  ok(sprintf("%s: a %.2fx sd passes in under 25%% of pairs", shape, SD_TOL),
-     mean(wide$pass) < 0.25)
-  ok(sprintf("%s: a %.2f SD shift passes in under 25%% of pairs", shape,
-             MEAN_TOL), mean(moved$pass) < 0.25)
+  ok(sprintf("%s: a %.2fx sd is a FAIL in most pairs", shape, SD_TOL),
+     mean(wide$fail) > 0.75 && mean(wide$pass) < 0.25)
+  ok(sprintf("%s: a %.2f SD shift is a FAIL in most pairs", shape, MEAN_TOL),
+     mean(moved$fail) > 0.75 && mean(moved$pass) < 0.25)
   ok(sprintf("%s: twice the tolerance never passes", shape),
      !any(Compare(x, centre + SD_TOL ^ 2 * (y - centre))$pass) &&
        !any(Compare(x, y + 2 * MEAN_TOL * spread)$pass))
@@ -119,9 +122,29 @@ ok("two good chains of one posterior PASS", Status(iid, other) == "PASS")
 ok("a chain that never moves is a FAIL, not INCONCLUSIVE",
    Status(iid, rep(0, N_DRAW)) == "FAIL" &&
      Status(rep(0, N_DRAW), rep(0, N_DRAW)) == "FAIL")
+ok("a chain that freezes for its last 5% is a FAIL",
+   Status(iid, replace(other, 4751:5000, other[[4750L]])) == "FAIL")
+ok("a chain that moves once, then freezes, is a FAIL",
+   Status(iid, c(1, 2, rep(3, N_DRAW - 2L))) == "FAIL")
+ok("a chain that often repeats its value has not frozen",
+   !any(replicate(200L, Frozen(rep(stats::rnorm(50L),
+                                   1L + stats::rgeom(50L, 1 / 40))))))
+ok("no draws at all is INCONCLUSIVE",
+   Status(double(0L), other) == "INCONCLUSIVE")
 ok("a non-finite draw is a FAIL", Status(iid, replace(other, 9L, NaN)) == "FAIL")
 ok("too few effective draws is INCONCLUSIVE",
    Status(iid[1:500], other[1:500]) == "INCONCLUSIVE")
+slowPair <- Chains("normal", 0.9, 100L)
+shifted <- Compare(slowPair[, 1:50], slowPair[, 51:100] + 2)
+ok("a gross difference is a FAIL short of the ESS targets", all(shifted$fail))
+ok("a gross difference below the ESS floor is SUSPECT",
+   Status(Chains("normal", 0.99, 1L)[, 1L],
+          Chains("normal", 0.99, 1L)[, 1L] + 20) == "SUSPECT")
+grid <- rep(c("PASS", "INCONCLUSIVE"), each = 8L)
+names(grid) <- rep("p", 16L)
+ok("half the cells INCONCLUSIVE can PASS; one of them SUSPECT cannot",
+   OvlVerdict(grid, "p") == "PASS" &&
+     OvlVerdict(replace(grid, 16L, "SUSPECT"), "p") == "INCONCLUSIVE")
 walks <- replicate(200L, cumsum(stats::rnorm(N_DRAW)))
 ok("a random walk never PASSes",
    !any(Compare(walks[, 1:100], walks[, 101:200])$pass))
@@ -150,6 +173,13 @@ ok("a pilot that mixes well needs no longer main run",
    MainIter(good, N_PILOT) == N_PILOT)
 ok("one slow parameter lengthens the main run",
    MainIter(slow, N_PILOT) > 2L * N_PILOT)
+heavyPilot <- good
+heavyPilot[, "p"] <- exp(1.2 * stats::rnorm(N_DRAW))
+s <- bm_stats(heavyPilot[, "p"])
+ok("a poorly known sd lengthens the main run, by the stated margin",
+   s$ess > ESS_MEAN && ESS_SD / s$ess_sd > ESS_MEAN / s$ess &&
+     abs(MainIter(heavyPilot, N_PILOT) -
+           2 * N_PILOT * ESS_SD / s$ess_sd) <= 1)
 ok("a pilot with a stuck parameter asks for the longest run",
    MainIter(replace(good, seq_len(N_DRAW), 1), N_PILOT) == MAX_ITER)
 
@@ -163,7 +193,7 @@ for (f in list.files("R", "\\.R$", full.names = TRUE)) {
 Arms <- function(...) {
   flags <- c(...)
   extra <- stats::setNames(as.list(rep(TRUE, length(flags))), flags)
-  tryCatch(ExtraArms(extra, 8L, 24L, pkg), error = conditionMessage)
+  tryCatch(ExtraMoves(extra, 8L, 24L, pkg)$arms, error = conditionMessage)
 }
 for (flag in c("gibbsSpr", "gibbsSubtreeSwap")) {
   ok(sprintf("%s alone stops: it changes neither arm", flag),
@@ -179,6 +209,12 @@ ok("each opt-in tree move changes both arms",
                                          both)))
 ok("gibbsPMarginal changes the marginal arm only",
    identical(Arms("gibbsPMarginal"), c(gibbsPMarginal = "marginal_k")))
+
+ok("the moves a flag adds are named for each arm",
+   identical(ExtraMoves(list(gibbsPMarginal = TRUE, weightedSpr = TRUE), 8L, 24L,
+                        pkg)$moves,
+             list(sampled_k = "weighted_spr",
+                  marginal_k = c("weighted_spr", "gibbs_p_marginal"))))
 
 if (length(failed)) {
   stop(length(failed), " check(s) failed")

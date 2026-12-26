@@ -72,8 +72,9 @@ deferred to v1.x — not in v1.
 - Posterior overlap vs sampled-k (§7.2): driver at
   `dev/red-team/heavy-tests/marginal-k/T-OVL-sampled-vs-marginal.R`.
   Has run, never PASSed: FAIL on Hamilton (2026-06-02, the freeze below); then,
-  redesigned, one unexplained FAIL and otherwise underpowered (2026-06-02 overnight,
-  Phase 2 below). Not run since, so not under the current prior or likelihood.
+  redesigned, a gated `p` FAIL (d_sd 3.18) that a longer run left inconclusive and
+  an unexplained moves-on FAIL (2026-06-02, Phase 2 below). At the same budget on
+  `aa601da5`, all 16 cells were INCONCLUSIVE (agent-issues/MkPrime#719).
 - Model A SBC on p (§7.3): **VALIDATED CLEAN (2026-05-31).** Two bugs were
   found and fixed en route: MARGINAL-K-INIT-001 (init-logLik freeze, 8a26872)
   and MARGINAL-K-TRUNC-001 (geometric truncation normaliser, e5ebf90). Post-fix
@@ -301,7 +302,8 @@ a Gibbs move corrupts. Precise escape dynamics a follow-up.
   Full suite FAIL=0. **Overnight overlap (confirmatory):** structurally UNDERPOWERED on
   marginal_k's skewed/slow params -- marginal-p-ESS fell to 45-72 at 200k (no Gibbs-p;
   mh_logit_p mixes p poorly), p d_sd swung 1.25-8.62 on ESS noise; one moves-on rate_log_sd
-  FAIL (d_sd=6.86 @ ESS~300) is the same moderate-ESS d_sd-test artifact (settled by Test 5),
+  FAIL (d_sd=6.86 @ ESS~300) is the same moderate-ESS d_sd-test artifact (settled by Test 5)
+  [unsupported: see the correction below],
   not a re-enabled-move bug; where ESS is adequate all params agree. Load-bearing evidence =
   RB identity + deterministic checks; overlap is supporting. Follow-ups (non-blocking): raise
   the harness sd-test ESS floor; a better marginal-p move.
@@ -310,7 +312,8 @@ a Gibbs move corrupts. Precise escape dynamics a follow-up.
   moves at the time (`weighted_spr`: `36ac030`, `c6b9fc9`, #20; the others: `03cb226`, #158,
   PR #169), and sampled_k also ran `gibbs_spr` and `gibbs_subtree_swap` before they were made
   π-invariant (#19, #21). It is not shown that this caused the FAIL. The current kernels are
-  not implicated: `tests/testthat/test-*-invariance.R` test them against known targets. Details:
+  not implicated: `tests/testthat/test-*-invariance.R` test them against known targets, some
+  at β = 0 only and none under marginal_k. Details:
   `dev/red-team/heavy-tests/marginal-k/OVERNIGHT-DECISION-RULES.md`.
 
 - **Phase 3 — data-augmentation Gibbs-p for marginal_k: BUILT & CORRECTNESS-VERIFIED, but

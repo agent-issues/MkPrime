@@ -18,7 +18,8 @@
 # That a move used by BOTH modes is correct. Its bias can be the same, or nearly
 # so, in each arm and cancel in the comparison. Only a test against a known
 # target shows that: see tests/testthat/test-*-invariance.R. A PASS here is not
-# enough to enable a move.
+# enough to enable a move. Nor does it cover tree topology, which is not compared,
+# or a mode that neither arm finds: both start from the true tree.
 #
 # DESIGN (three fixes over the legacy version that false-FAILed)
 # --------------------------------------------------------------
@@ -36,7 +37,8 @@
 #     ALPHA is the chance that any test in the grid fails two equal posteriors.
 #  3. ESS TARGETS set by the difference the tests must be able to see: MEAN_TOL
 #     posterior SDs, or an SD_TOL-fold ratio of sds. Short of its target, a
-#     cell/param is INCONCLUSIVE, never PASS.
+#     cell/param cannot PASS. A difference is a FAIL from ESS_FLOOR up; below
+#     that it is SUSPECT, which stops the grid from passing.
 #
 # BUDGET. A pilot of each arm sets the length of a separate main run, so that no
 # chain is stopped because its own ESS looked good. At 1-1.3 ms (sampled_k) and
@@ -65,6 +67,7 @@ source("dev/red-team/heavy-tests/run-stamp.R")
 #   MARGINAL_K_OVL_WARM          : warmup, on top of every length below
 #   MARGINAL_K_OVL_PILOT         : pilot length
 #   MARGINAL_K_OVL_MAXITER       : cap on the main run
+#   MARGINAL_K_OVL_MAXHOURS      : wall-clock limit of each run
 #   MARGINAL_K_OVL_ITER          : fixed length of the main run; no pilot
 #   MARGINAL_K_OVL_CELL          : 1-based index; run ONLY that cell (Hamilton array)
 .env_ints <- function(key, default) {
@@ -86,7 +89,7 @@ MAX_ITER   <- .env_int("MARGINAL_K_OVL_MAXITER", 2000000L)
 N_ITER     <- .env_int("MARGINAL_K_OVL_ITER", NA_integer_)
 ESS_MARGIN <- 2           # a pilot's ESS estimate is noisy and tends to be high
 N_STORE    <- 5000L       # draws kept per run, at least
-MAX_HOURS  <- 5           # wall-clock limit per run
+MAX_HOURS  <- .env_int("MARGINAL_K_OVL_MAXHOURS", 5L) # wall clock, per run
 P_TRUE     <- 0.25        # k' ~ 2 + Geo(0.25): mean ~5 states. Low p keeps a real
                           # fraction of characters with kObs<kTrue even at 16 tips
                           # (more tips observe more states), so k' spread + p
@@ -96,7 +99,8 @@ ALPHA      <- 0.05        # false-FAIL rate of the whole grid
 POWER      <- 0.8         # chance of seeing a difference of the size below
 MEAN_TOL   <- 0.25        # between means, in posterior SDs
 SD_TOL     <- 1.25        # ratio of sds
-ESS_FLOOR  <- 200         # targets never fall below this
+ESS_FLOOR  <- 200         # least ESS at which a difference is a FAIL
+MAX_STUCK  <- 200L        # successive equal draws that may mean a frozen chain
 PARAMS     <- c("tree_length", "rate_log_sd", "p")
 MIN_CONCLUSIVE <- 0.5     # PASS needs this fraction of each param's cells
 
@@ -226,20 +230,36 @@ bm_stats <- function(x) {
        ess = v / se_mean ^ 2, ess_sd = 1 / (2 * se_log_sd ^ 2))
 }
 
-# Equivalence verdict for one parameter, comparing two chains. A chain that never
-# moves, or leaves the reals, is a FAIL: as INCONCLUSIVE it could hide in a PASS.
+# Has a chain frozen? A slow chain repeats its value too, so its longest stretch
+# of equal draws must also be far longer than its others.
+Frozen <- function(x) {
+  stretch <- rle(x)$lengths
+  longest <- max(stretch)
+  others <- (sum(stretch) - longest) / (length(stretch) - 1L)
+  # Return:
+  length(stretch) == 1L || (longest >= MAX_STUCK && longest > 20 * others)
+}
+
+# Equivalence verdict for one parameter, comparing two chains. A chain that
+# freezes, at the start or later, or leaves the reals is a FAIL. The ESS targets
+# decide only whether a PASS means anything, not whether a difference counts.
 compare_param <- function(xs, xm) {
   s <- bm_stats(xs)
   m <- bm_stats(xm)
-  broken <- any(!is.finite(c(xs, xm))) || s$sd %in% 0 || m$sd %in% 0
+  broken <- length(xs) > 0L && length(xm) > 0L &&
+    (any(!is.finite(c(xs, xm))) || Frozen(xs) || Frozen(xm))
   d_mean <- abs(s$mean - m$mean) / sqrt(s$se_mean ^ 2 + m$se_mean ^ 2)
   d_sd <- abs(log(s$sd / m$sd)) / sqrt(s$se_log_sd ^ 2 + m$se_log_sd ^ 2)
-  mean_ok <- isTRUE(min(s$ess, m$ess) >= ESS_MEAN)
-  sd_ok <- isTRUE(min(s$ess_sd, m$ess_sd) >= ESS_SD)
-  status <- if (broken || (mean_ok && d_mean > Z_CRIT) ||
-                  (sd_ok && d_sd > Z_CRIT)) {
+  ess <- min(s$ess, m$ess)
+  ess_sd <- min(s$ess_sd, m$ess_sd)
+  mean_differs <- isTRUE(d_mean > Z_CRIT)
+  sd_differs <- isTRUE(d_sd > Z_CRIT)
+  status <- if (broken || (mean_differs && ess >= ESS_FLOOR) ||
+                  (sd_differs && min(ess, ess_sd) >= ESS_FLOOR)) {
     "FAIL"
-  } else if (mean_ok && sd_ok) {
+  } else if (mean_differs || sd_differs) {
+    "SUSPECT"
+  } else if (isTRUE(ess >= ESS_MEAN && ess_sd >= ESS_SD)) {
     "PASS"
   } else {
     "INCONCLUSIVE"
@@ -268,9 +288,10 @@ MainIter <- function(samples, nIter) {
   }
 }
 
-# Which arms' move schedules each requested flag changes. A flag that changes
-# neither would label a verdict with a move that the run did not test.
-ExtraArms <- function(extra, nTip, nChar, pkg = asNamespace("MkPrime")) {
+# What the requested flags change: `arms`, the arms whose move schedule each flag
+# alters; `moves`, the moves that they add to each arm. A flag that alters neither
+# arm would label a verdict with a move that the run did not test.
+ExtraMoves <- function(extra, nTip, nChar, pkg = asNamespace("MkPrime")) {
   modes <- c("sampled_k", "marginal_k")
   Schedule <- function(flags, mode) {
     mcmc <- do.call(pkg$MkPrimeMCMC,
@@ -292,14 +313,19 @@ ExtraArms <- function(extra, nTip, nChar, pkg = asNamespace("MkPrime")) {
          " changes the move schedule of neither arm, so this run would not ",
          "test it.", call. = FALSE)
   }
-  arms
+  MoveNames <- function(moves) vapply(moves, `[[`, "", "name")
+  # Return:
+  list(arms = arms, moves = lapply(stats::setNames(nm = modes), function(mode) {
+    setdiff(MoveNames(Schedule(extra, mode)), MoveNames(Schedule(list(), mode)))
+  }))
 }
 
 # ---------------------------------------------------------------------------
 # One-cell run: both modes on the same dataset, with the same move flags.
 # ---------------------------------------------------------------------------
 
-run_cell <- function(nTip, nChar, rep) {
+# `added` is the `moves` element of `ExtraMoves()`.
+run_cell <- function(nTip, nChar, rep, added = list()) {
   seed <- as.integer(1e3 * rep + 10 * nTip + nChar)
   sim  <- simulate_dataset(nTip, nChar, seed)
   cell_name <- sprintf("n%02d_c%02d_r%02d", nTip, nChar, rep)
@@ -326,7 +352,9 @@ run_cell <- function(nTip, nChar, rep) {
     ))
     # Return:
     list(samples = fit$samples[, PARAMS, drop = FALSE],
-         nIter = nrow(fit$samples) * mcmc_args$thin)
+         nIter = nrow(fit$samples) * mcmc_args$thin,
+         idle = Filter(function(move) !isTRUE(fit$acceptance[move] > 0),
+                       added[[mode]]))
   }
   run_arm <- function(mode, stream) {
     n <- N_ITER
@@ -345,12 +373,12 @@ run_cell <- function(nTip, nChar, rep) {
   })
   list(cell = cell_name, seed = seed, frac_latent = sim$frac_latent,
        extra = names(EXTRA_MCMC), n_iter = c(fit_s$nIter, fit_m$nIter),
-       cmp = cmp)
+       idle = c(fit_s$idle, fit_m$idle), cmp = cmp)
 }
 
-# Verdict over every cell's status, named by parameter. INCONCLUSIVE counts as
-# neither PASS nor FAIL, so each parameter needs its own floor: pooled, the
-# others' cells would pass one that was never tested.
+# Verdict over every cell's status, named by what it tests: a parameter, at one
+# tree size. INCONCLUSIVE counts as neither PASS nor FAIL, so each name needs its
+# own floor: pooled, the others' cells would pass one that was never tested.
 OvlVerdict <- function(statuses, params = PARAMS,
                        minConclusive = MIN_CONCLUSIVE) {
   if (any(statuses == "FAIL")) return("FAIL")
@@ -358,7 +386,7 @@ OvlVerdict <- function(statuses, params = PARAMS,
     s <- statuses[names(statuses) == pn]
     length(s) > 0L && mean(s == "PASS") >= minConclusive
   }, logical(1L))
-  if (all(tested)) "PASS" else "INCONCLUSIVE"
+  if (all(tested) && !any(statuses == "SUSPECT")) "PASS" else "INCONCLUSIVE"
 }
 
 # ---------------------------------------------------------------------------
@@ -385,7 +413,7 @@ if (sys.nframe() == 0L) {
     rows <- seq_len(nrow(grid))
     out_rds <- file.path(OUT_DIR, sprintf("T-OVL-%s-results.rds", tag))
   }
-  # Per-cell array tasks write a per-cell verdict; the gather step aggregates.
+  # A single cell gets its own verdict, which says nothing about the grid.
   vfile <- file.path(OUT_DIR, if (!is.na(cell_sel))
     sprintf("T-OVL-%s-cell%02d-verdict.txt", tag, cell_sel) else
     sprintf("T-OVL-%s-verdict.txt", tag))
@@ -398,13 +426,13 @@ if (sys.nframe() == 0L) {
     library("ape")
     library("TreeTools")
   })
-  arms <- if (length(EXTRA_MCMC)) {
-    ExtraArms(EXTRA_MCMC, min(GRID_NTIP), min(GRID_NCHAR))
+  added <- if (length(EXTRA_MCMC)) {
+    ExtraMoves(EXTRA_MCMC, min(GRID_NTIP), min(GRID_NCHAR))
   }
   # Cells run side by side in a job with several CPUs. Each saves its own result,
   # so that a job cut short keeps the cells it finished.
   results <- parallel::mclapply(rows, function(gi) {
-    cell <- run_cell(grid$nTip[gi], grid$nChar[gi], grid$rep[gi])
+    cell <- run_cell(grid$nTip[gi], grid$nChar[gi], grid$rep[gi], added$moves)
     saveRDS(stats::setNames(list(cell), cell$cell), cell_rds(gi))
     cell
   }, mc.cores = cores, mc.preschedule = FALSE)
@@ -420,15 +448,17 @@ if (sys.nframe() == 0L) {
   cat(sprintf("\n[T-OVL] schedule: %s | Z_CRIT=%.2f ESS targets: mean %.0f, sd %.0f\n",
               if (length(EXTRA_MCMC)) paste(names(EXTRA_MCMC), collapse = "+")
               else "PRODUCTION (gated)", Z_CRIT, ESS_MEAN, ESS_SD))
+  arms <- added$arms
   for (flag in names(arms)) {
     cat(sprintf("[T-OVL] %s changes the schedule of %s\n", flag, arms[[flag]]))
   }
   for (cn in names(results)) {
     cat(sprintf("[T-OVL] %s : %d sampled_k, %d marginal_k iterations\n", cn,
                 results[[cn]]$n_iter[[1L]], results[[cn]]$n_iter[[2L]]))
+    size <- substr(cn, 1L, 3L)
     for (pn in names(results[[cn]]$cmp)) {
       r <- results[[cn]]$cmp[[pn]]
-      statuses <- c(statuses, stats::setNames(r$status, pn))
+      statuses <- c(statuses, stats::setNames(r$status, paste(pn, size)))
       cat(sprintf(paste0(
         "[T-OVL] %s : %-12s : %-12s d_mean=%5.2f d_sd=%5.2f ",
         "ESS=(%.0f,%.0f) sd-ESS=(%.0f,%.0f)\n"
@@ -436,17 +466,29 @@ if (sys.nframe() == 0L) {
       r$ess_sd_m))
     }
   }
-  verdict <- OvlVerdict(statuses)
-  n_incon <- sum(statuses == "INCONCLUSIVE")
+  sizes <- sprintf("n%02d", unique(grid$nTip[rows]))
+  verdict <- OvlVerdict(statuses, c(outer(PARAMS, sizes, paste)))
+  idle <- unique(unlist(lapply(results, `[[`, "idle")))
+  if (length(idle)) {
+    cat("[T-OVL] never accepted in some chain:", toString(idle), "\n")
+    if (verdict == "PASS") verdict <- "INCONCLUSIVE"
+  }
+  n_incon <- sum(statuses %in% c("INCONCLUSIVE", "SUSPECT"))
   cat(sprintf("[T-OVL] VERDICT: %s  (inconclusive params: %d / %d)\n", verdict,
               n_incon, length(statuses)))
+  commit <- RunCommit()
   writeLines(c(verdict,
                sprintf("schedule: %s", tag),
+               sprintf(paste0("tested: %d of %d cells; tips %s; characters %s; ",
+                              "%d replicate(s)%s; commit %s"),
+                       length(rows), nrow(grid), toString(GRID_NTIP),
+                       toString(GRID_NCHAR), N_REP, if (QUICK) "; QUICK" else "",
+                       if (is.na(commit)) "unknown" else commit),
                sprintf("%s changes the schedule of %s", names(arms), arms),
                sprintf(paste0("conclusive tests had %.0f%% power to see %.2f SD ",
                               "between means and a %.2fx ratio of sds"),
                        100 * POWER, MEAN_TOL, SD_TOL),
-               sprintf("conclusive: %d / %d (PASS needs >= %.0f%% per param, no FAIL)",
+               sprintf("conclusive: %d / %d (PASS needs >= %.0f%% per param and tree size)",
                        sum(statuses == "PASS"), length(statuses),
                        100 * MIN_CONCLUSIVE)),
              vfile)

@@ -21,14 +21,15 @@ They say nothing about the current default.
 ### `T-OVL-sampled-vs-marginal.R` — plan §7.2 (Rung 2)
 
 Posterior overlap between `sampled_k` and `marginal_k` modes on the same
-dataset / seed across a small `(n_tip × n_char)` grid. Equivalence test per
+dataset across a small `(n_tip × n_char)` grid. Equivalence test per
 parameter per cell: the difference in mean and in log sd, in batch-means standard
 errors, against a critical value that gives the whole grid a 5% false-FAIL rate.
 
 **Pass bar.** A cell/parameter is INCONCLUSIVE unless both arms have the ESS
 needed to see a 0.25 SD shift in the mean (628 on the default grid) and a 1.25x
-ratio of sds (394, counted in normal draws). The run PASSes only if no
-cell/parameter FAILs and at least half of each parameter's cells are conclusive.
+ratio of sds (394, counted in normal draws). A difference is a FAIL from ESS 200
+up, and SUSPECT below that. The run PASSes only if nothing is a FAIL or SUSPECT
+and at least half the cells of each parameter are conclusive at each tree size.
 A PASS does not show that a move used by both modes is correct.
 
 **Budget.** A pilot sets each main run's length. A default cell takes roughly

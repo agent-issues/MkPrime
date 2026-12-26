@@ -11,14 +11,16 @@
 # PR-C / plan §7.2 (Rung 2) — Hamilton posterior-overlap test:
 # sampled_k vs marginal_k geometric arm. By Rao-Blackwell the two modes target
 # the SAME marginal posterior on (tree_length, rate_log_sd, p); this driver runs
-# matched-seed chains across a 2x2 (nTip x nChar) grid x N_REP and tests each
+# chains on the same datasets across a 2x2 (nTip x nChar) grid x N_REP and tests each
 # marginal's mean and sd for equivalence. A cell/param short of its ESS target is
-# INCONCLUSIVE; the gate PASSes only with no FAIL and at least half of each
-# param's cells conclusive.
+# INCONCLUSIVE; the gate PASSes only with no difference found and at least half of
+# each param's cells conclusive at each tree size.
 #
 # One task: the driver runs the 16-cell grid side by side, one cell per CPU, and
 # saves each cell as it finishes. BUDGET: a pilot sets each chain's length, up to
-# 2 million iterations; expect 1-2.5 hours a cell, or about 5 at that cap.
+# 2 million iterations; expect 1-2.5 hours a cell, or about 5 at that cap. The
+# weighted moves (MARGINAL_K_OVL_EXTRA) take far longer per iteration: time one
+# cell first, then raise --time and MARGINAL_K_OVL_MAXHOURS together.
 # A FAIL is a real difference between the arms, or a chain that has not mixed.
 #
 # PRE-BUILD ON THE LOGIN NODE first (feedback_pkgload_prebuild) — the driver
