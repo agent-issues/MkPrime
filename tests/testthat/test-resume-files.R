@@ -149,6 +149,64 @@ test_that("a checkpoint copied within its directory is refused (#586)", {
   expect_identical(Snapshot(dir), before)
 })
 
+test_that("a renamed checkpoint does not take over the files beside it (#586)", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  live <- file.path(root, "live")
+  dir.create(live)
+  set.seed(12)
+  ckp <- StartJob(d, live, nRuns = 1L)
+  file.copy(ckp, file.path(live, "early.ckp"))
+  Resume(ckp, d, 1500L)
+
+  # The recorded paths no longer lead to the run that `early.ckp` came from.
+  moved <- file.path(root, "moved")
+  file.rename(live, moved)
+  early <- file.path(moved, "early.ckp")
+  before <- Snapshot(moved)
+  expect_error(Resume(early, d, 1100L), "run\\.ckp")
+  expect_identical(Snapshot(moved), before)
+
+  # Nor do relative paths, unless resolved where the run started.
+  ck <- readRDS(early)
+  ck$logFilePaths <- ck$mcmc$logFile <- "run.log"
+  ck$treeFilePaths <- ck$mcmc$treeFile <- "run_trees.nwk"
+  ck$mcmc$checkpointFile <- "run.ckp"
+  saveRDS(ck, early)
+  before <- Snapshot(moved)
+  withr::with_dir(root, expect_error(Resume(early, d, 1100L), "run\\.ckp"))
+  expect_identical(Snapshot(moved), before)
+})
+
+test_that("a relative checkpoint path does not hide a copy (#586)", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  orig <- file.path(root, "orig")
+  dir.create(orig)
+  set.seed(13)
+  ckp <- StartJob(d, orig, nRuns = 1L)
+  # As older jobs recorded a relative `checkpointFile`, absolute `logFile`.
+  ck <- readRDS(ckp)
+  ck$mcmc$checkpointFile <- "run.ckp"
+  saveRDS(ck, ckp)
+  copied <- CopyFiles(orig, file.path(root, "backup"))
+  alone <- CopyFiles(orig, file.path(root, "alone"), "\\.ckp$")
+  before <- Snapshot(orig)
+
+  expect_error(Resume(alone, d, 1500L), "may be a copy.*run\\.log")
+  Resume(copied, d, 1500L)
+  expect_identical(NTrees(file.path(root, "backup", "run_trees.nwk")), 200L)
+  expect_identical(Snapshot(orig), before)
+
+  # In place, the paths agree.
+  Resume(ckp, d, 1500L)
+  expect_identical(NTrees(file.path(orig, "run_trees.nwk")), 200L)
+
+  # Files that are nowhere to be found are lost, not another run's.
+  unlink(file.path(root, "orig"), recursive = TRUE)
+  expect_warning(Resume(alone, d, 1500L), "previous samples unavailable")
+})
+
 test_that("a moved run resumes where it now is (#586)", {
   d <- ResumeData()
   root <- withr::local_tempdir()
@@ -211,7 +269,8 @@ test_that(".RebaseCheckpoint() keeps a run's layout below its checkpoint", {
     mcmc = list(nRuns = 1L, checkpointFile = "Q:\\old\\run.ckp",
                 logFile = "Q:\\old\\logs\\run.log", treeFile = "/x/run.nwk"),
     logFilePaths = "Q:\\old\\logs\\run.log", treeFilePaths = "/x/run.nwk",
-    runs = list(list(log_path = "Q:\\old\\logs\\run.log"))
+    runs = list(list(log_path = "Q:\\old\\logs\\run.log",
+                     tree_path = "/x/run.nwk"))
   )
   moved <- .RebaseCheckpoint(ck, files[1], dir)
   expect_identical(
@@ -222,28 +281,36 @@ test_that(".RebaseCheckpoint() keeps a run's layout below its checkpoint", {
   expect_identical(moved$logFilePaths, files[2])
   expect_identical(moved$treeFilePaths, files[3])
   expect_identical(moved$runs[[1]]$log_path, files[2])
+  expect_identical(moved$runs[[1]]$tree_path, files[3])
 
   # A checkpoint that records no path of its own cannot be told to have moved.
   ck$mcmc$checkpointFile <- NULL
   expect_identical(.RebaseCheckpoint(ck, files[1], dir), ck)
 })
 
-test_that("a resume without its log does not empty the tree file (#588)", {
+test_that("a resume without its log leaves the tree file alone (#588)", {
   d <- ResumeData()
   dir <- withr::local_tempdir()
   set.seed(8)
   ckp <- StartJob(d, dir, nRuns = 2L, nCore = 1L)
   unlink(file.path(dir, "run_1.log"))
-  before <- Snapshot(dir)
-  expect_error(Resume(ckp, d, 1500L), "run_trees_1\\.nwk")
-  expect_identical(Snapshot(dir), before)
+  trees <- file.path(dir, "run_trees_1.nwk")
+  before <- readLines(trees)
 
-  # With the trees set aside too, the chain carries on without its past.
-  file.rename(file.path(dir, "run_trees_1.nwk"), file.path(dir, "kept.nwk"))
-  expect_warning(res <- Resume(ckp, d, 1500L), "previous samples unavailable")
-  expect_identical(NTrees(file.path(dir, "run_trees_1.nwk")), 100L)
+  expect_warning(res <- Resume(ckp, d, 1500L), "tree files are kept")
+  expect_identical(readLines(trees), before)
   expect_identical(NTrees(file.path(dir, "run_trees_2.nwk")), 200L)
+  expect_length(res$trees, 300L)
   expect_false(any(vapply(res$trees, is.null, logical(1))))
+
+  # The checkpoint follows the replacement files, as long as they last.
+  res <- expect_no_warning(Resume(ckp, d, 2000L))
+  expect_length(res$trees, 500L)
+  ck <- readRDS(ckp)
+  unlink(c(ck$logFilePaths[1], ck$treeFilePaths[1]))
+  expect_warning(res <- Resume(ckp, d, 2500L), "tree files are kept")
+  expect_length(res$trees, 500L)
+  expect_identical(readLines(trees), before)
 })
 
 test_that("a resume without its tree file is refused (#588)", {

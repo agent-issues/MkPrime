@@ -78,14 +78,16 @@ test_that("parallel jobs with awkward taxon names resume (#689)", {
   d <- NamedData(taxa)
   dir <- withr::local_tempdir()
   set.seed(3)
-  allow_warning(
+  first <- allow_warning(
     RunMkPrime(d$pd, d$tree, mcmc = NamedMcmc(dir, 1000L, nRuns = 2L,
                                               nCore = 2L, pollInterval = 1L)),
     "maxWarmup"
   )
   resumed <- ResumeMkPrime(file.path(dir, "run.ckp"), d$pd,
                            mcmc = list(nIter = 1500L))
-  expect_length(TipDistances(resumed$trees, taxa), 400L)
+  expect_length(resumed$trees, 400L)
+  expect_equal(TipDistances(resumed$trees[c(1:100, 201:300)], taxa),
+               TipDistances(first$trees, taxa), tolerance = 1e-6)
 })
 
 test_that("an interrupted job recovers its taxon names (#689)", {
@@ -127,6 +129,10 @@ test_that("taxa that a tree file cannot tell apart are refused (#689)", {
     "maxWarmup|invariant"
   )
   expect_setequal(res$trees[[1]]$tip.label, d$tree$tip.label)
+})
+
+test_that("a name with nothing left to write is refused", {
+  expect_error(.WrittenLabels(c("t1", "( )")), "Not told apart")
 })
 
 test_that("a tree file that does not match its taxa is read as written", {
