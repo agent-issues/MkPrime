@@ -227,12 +227,14 @@ test_that("a run dropped before the checkpoint stays on record (#648)", {
   local_time_limit(60)
   dir <- withr::local_tempdir()
   ckp <- file.path(dir, "job.ckp")
-  allowed <- "Run 3 produced no result|maxWarmup|maxTime|never be met"
+  allowed <- paste0("Run 3 produced no result|maxWarmup|maxTime|",
+                    "never be met|never started")
   set.seed(6481)
+  # Run 3 dies before its first checkpoint, so it has no samples to return.
   allow_warning(
     RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
       nRuns = 3L, nCore = 3L, nIter = 2000L, checkpointFile = ckp,
-      maxRhat = 1.0001, progressFn = .KillRuns(3L, 1000L)
+      maxRhat = 1.0001, plotEvery = 50L, progressFn = .KillRuns(3L)
     )),
     allowed
   )
@@ -247,4 +249,33 @@ test_that("a run dropped before the checkpoint stays on record (#648)", {
   expect_identical(
     res$dropped_runs$reason[res$dropped_runs$run == 3L], "errored"
   )
+  expect_length(res$per_run, 2L)
+})
+
+test_that("a lost run that a resume does not reach keeps its samples (#589)", {
+  skip_without_workers()
+  local_time_limit(60)
+  ckp <- file.path(withr::local_tempdir(), "job.ckp")
+  allowed <- "Run 3 produced no result|maxWarmup|maxTime|never be met"
+  set.seed(5891)
+  allow_warning(
+    RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
+      nRuns = 3L, nCore = 3L, nIter = 2000L, checkpointFile = ckp,
+      maxRhat = 1.0001, progressFn = .KillRuns(3L, 1000L)
+    )),
+    allowed
+  )
+  held <- readRDS(ckp)$runs[[3]]$saved_idx
+  expect_gt(held, 0L)
+  res <- allow_warning(
+    ResumeMkPrime(ckp, .mkp_test_pd(), mcmc = list(
+      nIter = 1e7, minEss = 1e6, maxTime = 1, nCore = 1L, progressFn = NULL
+    )),
+    allowed
+  )
+  expect_length(res$per_run, 3L)
+  expect_identical(res$per_run[[3]]$saved_idx, held)
+  .ExpectPaired(res$per_run[[3]])
+  expect_equal(nrow(res$dropped_runs), 0L)
+  expect_length(list.files(dirname(ckp), "[.]lock$"), 0L)
 })

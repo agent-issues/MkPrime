@@ -227,3 +227,73 @@ test_that("the shortest run is extended first (#626)", {
   )
   expect_identical(ran, 3L)
 })
+
+# --- #589 ---
+
+test_that("a resume out of time in run 1 keeps the other runs' samples (#589)", {
+  dir <- withr::local_tempdir()
+  ckp <- file.path(dir, "job.ckp")
+  set.seed(589)
+  first <- .StopRun(nRuns = 2L, nIter = 600L, maxRhat = 1 + 1e-12,
+                    checkpointFile = ckp,
+                    logFile = file.path(dir, "job.log"))
+  run2 <- ReadMkLog(first$logFile[2])
+  # As a parallel job leaves its checkpoint: no serial phase recorded.
+  saved <- readRDS(ckp)
+  saved$serialPhase <- NULL
+  saveRDS(saved, ckp)
+
+  expect_warning(
+    res <- ResumeMkPrime(ckp, .mkp_test_pd(),
+                         mcmc = list(nIter = 1e8, minEss = 1e6, maxTime = 0.3)),
+    "during run 1 of 2"
+  )
+  expect_identical(res$stop_reason, "max_time")
+  expect_equal(res$nRuns, 2L)
+  expect_length(res$logFile, 2L)
+  expect_equal(res$per_run[[2]]$saved_idx, nrow(run2))
+  expect_length(res$per_run[[2]]$trees, nrow(run2))
+  expect_identical(ReadMkLog(res$logFile[2]), run2)
+  expect_equal(nrow(res$dropped_runs), 0L)
+})
+
+test_that("time that runs out between runs costs no samples either (#589)", {
+  local_mocked_bindings(
+    .RunMkPrimeSingleRun = function(mkd, model, mcmc, initialState, ...) {
+      Sys.sleep(0.2)
+      initialState$actual_iter <- 1500L
+      initialState$stop_reason <- "converged"
+      initialState
+    }
+  )
+  runs <- list(list(actual_iter = 500L), list(actual_iter = 2000L),
+               list(saved_idx = NULL))
+  expect_warning(
+    out <- .RunSerialRuns(
+      NULL, NULL, list(nRuns = 3L, nIter = Inf, maxRhat = 1.01, maxTime = 0.1),
+      runs, NULL, NULL, NULL, 0L, 0L, logFilePaths = c("a", "b", "c"),
+      convWindowSize = 0L, treeFilePaths = NULL
+    ),
+    "after 1 of 3 runs"
+  )
+  expect_identical(out$stopReason, "max_time")
+  expect_length(out$runs, 3L)
+  expect_identical(out$runs[[2]], runs[[2]])
+  expect_equal(out$actualIter, 2000)
+})
+
+test_that("a maxRhat job records the runs its time did not reach (#589)", {
+  set.seed(5890)
+  expect_warning(
+    expect_warning(
+      res <- .StopRun(nRuns = 3L, nIter = 1e8, maxRhat = 1.01, minEss = 1e6,
+                      maxTime = 0.5),
+      "during run 1 of 3"
+    ),
+    "never started"
+  )
+  expect_identical(res$stop_reason, "max_time")
+  expect_identical(res$dropped_runs$run, 2:3)
+  expect_identical(res$dropped_runs$reason, rep("unstarted", 2))
+  expect_gt(nrow(res$samples), 0L)
+})

@@ -2684,17 +2684,20 @@ RunMkPrime <- function(data, tree = NULL,
     innerMcmc$handOff <- is.null(mcmc$minEss) && is.null(mcmc$minTreeEss)
     innerMcmc$stuckHandOff <- TRUE
 
+    # A run not reached may hold samples from before a resume. .BuildResult()
+    # omits, and records, one that never started.
+    OutOfTime <- function(runs) {
+      iters <- vapply(runs, function(r) as.numeric(r$actual_iter %||% 0), 0)
+      list(runs = runs, stopReason = "max_time", actualIter = max(iters))
+    }
+
     for (run in seq_len(nRuns)) {
       if (.StillConverged(runs[[run]], innerMcmc)) next
       # maxTime bounds the job, not each run: without this the true ceiling
       # is nRuns * maxTime, which overruns an external wall clock.
       innerMcmc$maxTime <- .RemainingBudget(mcmc$maxTime, startTime)
       if (.BudgetSpent(innerMcmc$maxTime, run, nRuns)) {
-        return(list(runs = runs[seq_len(run - 1L)],
-                    stopReason = "max_time",
-                    actualIter = max(vapply(runs[seq_len(run - 1L)],
-                                            function(r) r$actual_iter %||% 0L,
-                                            numeric(1)))))
+        return(OutOfTime(runs))
       }
 
       runs[[run]] <- .RunMkPrimeSingleRun(
@@ -2723,9 +2726,7 @@ RunMkPrime <- function(data, tree = NULL,
 
       # The budget is spent; remaining runs would each start a fresh one.
       if (.BudgetSpentDuring(runs[[run]]$stop_reason, run, nRuns)) {
-        return(list(runs = runs[seq_len(run)],
-                    stopReason = "max_time",
-                    actualIter = runs[[run]]$actual_iter))
+        return(OutOfTime(runs))
       }
     }
 
@@ -3880,13 +3881,17 @@ RunMkPrime <- function(data, tree = NULL,
        sampling: {unstarted}.",
       "i" = "The job stopped ({.val {stopReason}}) before the first batch."
     ))
-    drops <- rbind(drops, data.frame(
-      run     = unstarted,
-      reason  = "unstarted",
-      message = "",
-      wait_s  = 0,
-      stringsAsFactors = FALSE
-    ))
+    # A resumed job may know why an earlier one lost the run.
+    records <- lapply(which(!usable), function(i) {
+      runs[[i]]$dropped %||% data.frame(
+        run     = runIdx[i],
+        reason  = "unstarted",
+        message = "",
+        wait_s  = 0,
+        stringsAsFactors = FALSE
+      )
+    })
+    drops <- do.call(rbind, c(list(drops), records))
     if (length(logFilePaths) == length(runs)) {
       logFilePaths <- logFilePaths[usable]
     }
