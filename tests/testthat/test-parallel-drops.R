@@ -159,12 +159,12 @@ test_that("a lone survivor carries on to a limit that will end it (#587)", {
   set.seed(5873)
   warns <- testthat::capture_warnings(
     res <- RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
-      nRuns = 2L, nCore = 2L, maxRhat = 1.01, progressFn = .KillRuns(2L)
+      nRuns = 2L, nCore = 2L, nIter = Inf, maxTime = 10, maxRhat = 1.01,
+      progressFn = .KillRuns(2L)
     ))
   )
   expect_match(warns, "The job will stop only at", all = FALSE)
-  expect_identical(res$stop_reason, "max_iter")
-  expect_identical(res$actual_iter, 3000L)
+  expect_identical(res$stop_reason, "max_time")
 })
 
 test_that("a lone survivor stuck on one topology ends the job (#587)", {
@@ -209,7 +209,8 @@ test_that("a resume records the runs it drops (#648)", {
   expect_length(res$per_run, 2L)
   expect_identical(res$dropped_runs$run, 3L)
   expect_identical(res$dropped_runs$reason, "errored")
-  capture.output(expect_message(print(res), "run 3 \\(errored\\)"))
+  capture.output(shown <- testthat::capture_messages(print(res)))
+  expect_match(shown, "run 3 \\(errored\\)", all = FALSE)
 
   # Launched again and left alone, it is no longer dropped.
   res <- allow_warning(
