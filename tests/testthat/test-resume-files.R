@@ -1,0 +1,228 @@
+# Which files a resume reads and writes: copied or moved checkpoints (#586).
+skip_under_memcheck()
+
+ResumeData <- function() {
+  set.seed(1)
+  tree <- ape::rtree(8)
+  tree$tip.label <- paste0("t", 1:8)
+  mat <- matrix(sample(0:1, 8 * 20, TRUE), 8, 20,
+                dimnames = list(tree$tip.label, NULL))
+  list(tree = tree, pd = MatrixToPhyDat(mat))
+}
+
+# 100 rows and 100 trees per run by iteration 1000.
+JobMcmc <- function(dir, nIter = 1000L, ...) {
+  MkPrimeMCMC(nIter = nIter, thin = 5L, treeThin = 5L, minWarmup = 500L,
+              maxWarmup = 500L, autoTune = FALSE, checkEvery = 500L,
+              logFile = file.path(dir, "run.log"), maxTime = 60, ...)
+}
+
+StartJob <- function(d, dir, ...) {
+  allow_warning(RunMkPrime(d$pd, d$tree, mcmc = JobMcmc(dir, ...)),
+                "maxWarmup")
+  file.path(dir, "run.ckp")
+}
+
+Resume <- function(ckp, d, nIter) {
+  allow_warning(ResumeMkPrime(ckp, d$pd, mcmc = list(nIter = nIter)),
+                "maxWarmup")
+}
+
+LogIters <- function(logFile) as.integer(rownames(ReadMkLog(logFile)))
+
+NTrees <- function(treeFile) length(readLines(treeFile))
+
+Snapshot <- function(dir) tools::md5sum(list.files(dir, full.names = TRUE))
+
+CopyFiles <- function(from, to, pattern = NULL) {
+  dir.create(to)
+  file.copy(list.files(from, pattern, full.names = TRUE), to)
+  file.path(to, "run.ckp")
+}
+
+test_that("resuming a copied checkpoint leaves the original run alone (#586)", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  orig <- file.path(root, "orig")
+  dir.create(orig)
+  set.seed(2)
+  ckp <- StartJob(d, orig, nRuns = 1L)
+  backup <- file.path(root, "backup")
+  copied <- CopyFiles(orig, backup)
+  Resume(ckp, d, 1500L)
+  before <- Snapshot(orig)
+
+  res <- Resume(copied, d, 2000L)
+  expect_identical(Snapshot(orig), before)
+  log <- file.path(backup, "run.log")
+  expect_identical(LogIters(log), seq.int(505L, 2000L, by = 5L))
+  expect_identical(NTrees(file.path(backup, "run_trees.nwk")), 300L)
+  expect_length(res$trees, 300L)
+  expect_identical(basename(dirname(res$logFile)), "backup")
+
+  # The copy is now a run in its own right.
+  ck <- readRDS(copied)
+  recorded <- c(ck$logFilePaths, ck$treeFilePaths, ck$mcmc$logFile,
+                ck$mcmc$treeFile, ck$mcmc$checkpointFile)
+  expect_setequal(basename(dirname(recorded)), "backup")
+})
+
+test_that("RunMkPrime() on a copied checkpoint resumes the copy (#586)", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  orig <- file.path(root, "orig")
+  dir.create(orig)
+  set.seed(3)
+  StartJob(d, orig, nRuns = 2L, nCore = 1L)
+  backup <- file.path(root, "backup")
+  CopyFiles(orig, backup)
+  before <- Snapshot(orig)
+
+  # The caller names the copy's own paths, so there is no conflict to report.
+  expect_no_warning(
+    allow_warning(
+      RunMkPrime(d$pd, d$tree,
+                 mcmc = JobMcmc(backup, 1500L, nRuns = 2L, nCore = 1L)),
+      "maxWarmup"
+    ),
+    message = "keeps the checkpoint"
+  )
+  expect_identical(Snapshot(orig), before)
+  for (i in 1:2) {
+    expect_identical(
+      LogIters(file.path(backup, paste0("run_", i, ".log"))),
+      seq.int(505L, 1500L, by = 5L)
+    )
+    expect_identical(
+      NTrees(file.path(backup, paste0("run_trees_", i, ".nwk"))), 200L
+    )
+  }
+})
+
+test_that("a copied job that named only a checkpoint keeps its samples", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  orig <- file.path(root, "orig")
+  dir.create(orig)
+  set.seed(11)
+  mcmc <- MkPrimeMCMC(nRuns = 1L, nIter = 1000L, thin = 5L, minWarmup = 500L,
+                      maxWarmup = 500L, autoTune = FALSE, maxTime = 60,
+                      checkpointFile = file.path(orig, "run.ckp"))
+  first <- allow_warning(RunMkPrime(d$pd, d$tree, mcmc = mcmc), "maxWarmup")
+  res <- Resume(CopyFiles(orig, file.path(root, "backup")), d, 1500L)
+  expect_equal(res$samples[1:100, ], first$samples, ignore_attr = TRUE)
+  expect_equal(nrow(res$samples), 200L)
+})
+
+test_that("a checkpoint copied without its files is refused (#586)", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  orig <- file.path(root, "orig")
+  dir.create(orig)
+  set.seed(4)
+  StartJob(d, orig, nRuns = 2L, nCore = 1L)
+  before <- Snapshot(orig)
+  backup <- file.path(root, "backup")
+  copied <- CopyFiles(orig, backup, "\\.ckp$")
+
+  expect_error(Resume(copied, d, 1500L), "run_1\\.log")
+  expect_error(Resume(copied, d, 1500L), "run_trees_2\\.nwk")
+  expect_error(
+    RunMkPrime(d$pd, d$tree, mcmc = JobMcmc(backup, nRuns = 2L, nCore = 1L)),
+    "run_1\\.log"
+  )
+  file.copy(file.path(orig, c("run_1.log", "run_2.log")), backup)
+  expect_error(Resume(copied, d, 1500L), "run_trees_1\\.nwk")
+  expect_identical(Snapshot(orig), before)
+})
+
+test_that("a checkpoint copied within its directory is refused (#586)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  set.seed(5)
+  ckp <- StartJob(d, dir, nRuns = 1L)
+  copied <- file.path(dir, "run-backup.ckp")
+  file.copy(ckp, copied)
+  before <- Snapshot(dir)
+  expect_error(Resume(copied, d, 1500L), "belong")
+  expect_identical(Snapshot(dir), before)
+})
+
+test_that("a moved run resumes where it now is (#586)", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  old <- file.path(root, "old")
+  new <- file.path(root, "new")
+  dir.create(old)
+  set.seed(6)
+  StartJob(d, old, nRuns = 1L)
+  file.rename(old, new)
+
+  Resume(file.path(new, "run.ckp"), d, 1500L)
+  expect_false(dir.exists(old))
+  expect_identical(LogIters(file.path(new, "run.log")),
+                   seq.int(505L, 1500L, by = 5L))
+
+  # The directory it left has been recreated.
+  file.rename(new, old)
+  dir.create(new)
+  res <- Resume(file.path(old, "run.ckp"), d, 2000L)
+  expect_length(list.files(new), 0L)
+  expect_equal(res$nSamples, 300L)
+  expect_length(res$trees, 300L)
+})
+
+test_that("another spelling of a checkpoint's path is not a move (#586)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  dir.create(file.path(dir, "sub"))
+  set.seed(7)
+  ckp <- StartJob(d, dir, nRuns = 1L)
+  spellings <- c(file.path(dir, "sub", "..", "run.ckp"),
+                 file.path(dir, ".", "run.ckp"))
+  if (.Platform$OS.type == "windows") {
+    spellings <- c(spellings, toupper(ckp), chartr("/", "\\", ckp))
+  }
+  nIter <- 1000L
+  for (path in spellings) {
+    nIter <- nIter + 100L
+    Resume(path, d, nIter)
+    expect_identical(LogIters(file.path(dir, "run.log")),
+                     seq.int(505L, nIter, by = 5L))
+  }
+  withr::with_dir(dir, Resume("run.ckp", d, nIter + 100L))
+  expect_identical(max(LogIters(file.path(dir, "run.log"))), nIter + 100L)
+
+  expect_no_warning(.ResumeMcmc(
+    list(logFile = file.path(dir, "run.log")),
+    list(logFile = file.path(dir, "sub", "..", "run.log"))
+  ))
+})
+
+test_that(".RebaseCheckpoint() keeps a run's layout below its checkpoint", {
+  dir <- normalizePath(withr::local_tempdir(), "/")
+  new <- file.path(dir, "new")
+  dir.create(file.path(new, "logs"), recursive = TRUE)
+  files <- file.path(new, c("run.ckp", "logs/run.log", "run.nwk"))
+  file.create(files)
+  # Recorded on another system, with a tree file outside the run's directory.
+  ck <- list(
+    mcmc = list(nRuns = 1L, checkpointFile = "Q:\\old\\run.ckp",
+                logFile = "Q:\\old\\logs\\run.log", treeFile = "/x/run.nwk"),
+    logFilePaths = "Q:\\old\\logs\\run.log", treeFilePaths = "/x/run.nwk",
+    runs = list(list(log_path = "Q:\\old\\logs\\run.log"))
+  )
+  moved <- .RebaseCheckpoint(ck, files[1], dir)
+  expect_identical(
+    unlist(moved$mcmc[c("checkpointFile", "logFile", "treeFile")],
+           use.names = FALSE),
+    files
+  )
+  expect_identical(moved$logFilePaths, files[2])
+  expect_identical(moved$treeFilePaths, files[3])
+  expect_identical(moved$runs[[1]]$log_path, files[2])
+
+  # A checkpoint that records no path of its own cannot be told to have moved.
+  ck$mcmc$checkpointFile <- NULL
+  expect_identical(.RebaseCheckpoint(ck, files[1], dir), ck)
+})

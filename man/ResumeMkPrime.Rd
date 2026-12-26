@@ -16,7 +16,8 @@ ResumeMkPrime(
 )
 }
 \arguments{
-\item{checkpointFile}{Path to the checkpoint RDS file.}
+\item{checkpointFile}{Path to the checkpoint RDS file.  To resume a copied
+or moved checkpoint, put its log and tree files beside it.}
 
 \item{data}{A \code{phyDat} or \code{MkPrimeData} object (must match original).}
 
