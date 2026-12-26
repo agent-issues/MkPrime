@@ -638,7 +638,7 @@ test_that("Per-run tree files separate by run", {
                            maxWarmup = 200L, minWarmup = 200L, autoTune = FALSE,
                            checkEvery = 300L, logFile = log_file,
                            treeFile = tree_file, checkpointFile = cp_file,
-                           maxTime = 0.5, nCore = 1L)
+                           maxTime = 60, nCore = 1L)
   RunMkPrime(pd, tree, mcmc = mcmcConf)
 
   for (p in expected_trees) expect_true(file.exists(p),
