@@ -37,35 +37,79 @@
 # Earlier versions wrote a log to any name with a dot in it as it stood, and
 # dropped its last extension to name the other files. A job that has a
 # checkpoint under those names keeps them, so that it can be resumed.
-.JobFiles <- function(logFile, checkpointFile = NULL) {
+.JobFiles <- function(logFile, checkpointFile = NULL, treeFile = NULL,
+                      nRuns = 1L) {
   base <- .LogBase(logFile)
   files <- list(log = .LogName(logFile), tree = paste0(base, "_trees.nwk"),
                 ckp = paste0(base, ".ckp"))
   old <- list(log = logFile, tree = .OldName(logFile, "_trees.nwk"),
               ckp = .OldName(logFile, ".ckp"))
-  if (files$log == logFile || old$ckp == logFile ||
-      identical(checkpointFile, FALSE) || file.exists(files$ckp)) {
-    return(files)
+  started <- file.exists(files$ckp) &&
+    .CkpLog(files$ckp) %in% c(NA, .FileKey(files$log))
+  if (files$log != logFile && old$ckp != logFile && !started &&
+      !identical(checkpointFile, FALSE)) {
+    ckpFile <- checkpointFile %||% old$ckp
+    # A resume can rebuild an unreadable checkpoint from those of each run.
+    ckpFiles <- c(ckpFile, .CkpFilePaths(ckpFile, max(2L, nRuns)))
+    if (file.exists(ckpFile) &&
+        .FileKey(logFile) %in% vapply(ckpFiles, .CkpLog, character(1))) {
+      .AlertInfo("Using the file names an earlier version of MkPrime gave \\
+                  this job: log {.file {old$log}}, checkpoint \\
+                  {.file {ckpFile}}.")
+      return(old)
+    }
+    if (any(.IsFile(c(logFile, .LogFilePaths(logFile, 2L))))) {
+      cli::cli_warn(c(
+        "Not continuing the log {.file {logFile}}, which an earlier version \\
+         of MkPrime wrote.",
+        "x" = "Found no checkpoint of its job at {.file {ckpFile}}.",
+        "i" = "This job will write to {.file {files$log}}."
+      ))
+    }
   }
-
-  ckpFile <- checkpointFile %||% old$ckp
-  # The folder may have moved, but the log has kept its name.
-  recorded <- .ReadCkp(ckpFile)$mcmc$logFile
-  if (!is.null(recorded) && .FileKey(recorded) == .FileKey(logFile)) {
-    .AlertInfo("Using the file names an earlier version of MkPrime gave this \\
-                job: log {.file {old$log}}, checkpoint {.file {ckpFile}}.")
-    return(old)
-  }
-  if (any(.IsFile(c(logFile, .LogFilePaths(logFile, 2L))))) {
-    cli::cli_warn(c(
-      "Not continuing the log {.file {logFile}}, which an earlier version of \\
-       MkPrime wrote.",
-      "x" = "Found no checkpoint of its job at {.file {ckpFile}}.",
-      "i" = "This job will write to {.file {files$log}}."
-    ))
-  }
+  .RefuseSharedFiles(files, checkpointFile, treeFile, nRuns)
   # Return:
   files
+}
+
+
+# Stop if the checkpoints beside a job's files show that any is another job's:
+# `rep.log` with two runs writes the `rep_1.log` of a job so named, and
+# earlier versions gave `beta0.5` the checkpoint of `beta0.log`.
+.RefuseSharedFiles <- function(files, checkpointFile, treeFile, nRuns) {
+  logs <- .LogFilePaths(files$log, nRuns)
+  writes <- .FileKey(c(
+    logs,
+    if (is.null(checkpointFile) || identical(checkpointFile, FALSE)) {
+      c(files$ckp, .CkpFilePaths(files$ckp, nRuns))
+    },
+    if (is.null(treeFile)) .TreeFilePaths(files$tree, nRuns)
+  ))
+  bases <- .LogBase(c(files$log, logs))
+  for (f in unique(paste0(c(bases, sub("_\\d+$", "", bases)), ".ckp"))) {
+    if (.CkpLog(f) %in% c(NA, .FileKey(files$log))) next
+    ckp <- .ReadCkp(f)
+    taken <- c(f, ckp$logFilePaths, ckp$treeFilePaths)
+    taken <- unique(taken[.FileKey(taken) %in% writes])
+    if (length(taken)) {
+      cli::cli_abort(c(
+        "{.arg logFile} {.file {files$log}} would overwrite another job's \\
+         files.",
+        "x" = "{.file {taken}} belong{?s/} to the job that logs to \\
+               {.file {ckp$mcmc$logFile}}.",
+        "i" = "Choose another {.arg logFile}, or first move that job's files \\
+               elsewhere."
+      ))
+    }
+  }
+}
+
+
+# The name of the log that a checkpoint's job was given; `NA` if none can be
+# read.
+.CkpLog <- function(ckpFile) {
+  logFile <- .ReadCkp(ckpFile)$mcmc$logFile
+  if (is.null(logFile)) NA_character_ else .FileKey(logFile)
 }
 
 # `logFile` with its last extension, whatever it is, replaced by `suffix`;
@@ -361,14 +405,19 @@
   # Renaming over a symbolic link would replace the link, not its target.
   file <- normalizePath(file, "/")
   tmpFile <- paste0(file, ".tmp")
-  if (!is.raw(content)) {
-    content <- charToRaw(paste0(content, "\n", recycle0 = TRUE, collapse = ""))
-  }
-  # A full disk need not raise an error.
-  written <- tryCatch({
-    suppressWarnings(writeBin(content, tmpFile))
-    file.size(tmpFile) == length(content)
-  }, error = function(e) FALSE)
+  # A full disk need not raise an error, so check the size.
+  written <- tryCatch(suppressWarnings({
+    if (is.raw(content)) {
+      size <- length(content)
+      writeBin(content, tmpFile)
+    } else {
+      size <- sum(nchar(content, "bytes") + 1)
+      con <- file(tmpFile, "wb")
+      tryCatch(writeLines(content, con, useBytes = TRUE),
+               finally = close(con))
+    }
+    file.size(tmpFile) == size
+  }), error = function(e) FALSE)
   # On Windows a program that is reading the file, perhaps only for a moment,
   # blocks the rename.
   for (wait in if (written) c(0, 0.1, 0.5, 1)) {
@@ -477,7 +526,6 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
       .AlertDanger("No log files found for {.file {logFile}}.")
       return(invisible(NULL))
     }
-    if (length(logFile) == 1L) .NoteOtherLogs(logFile, logPaths)
 
     # Try to load metadata from checkpoint
     ckpFile <- checkpointFile %||% .DerivedCkpFile(logPaths[1], function(f) {
@@ -490,6 +538,7 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
     }
     model <- ckp$model
     mcmc  <- ckp$mcmc
+    if (length(logFile) == 1L) .NoteOtherLogs(logFile, logPaths, ckp)
 
     # Pair each log with its trees and thin before dropping any run.
     treeFiles <- .RecoveredTreeFiles(logPaths, ckp, ckpFile)
@@ -654,11 +703,14 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
 }
 
 
-# Each log's position among a checkpoint's runs; `NA` if it is not listed. A
+# Each log's position among a checkpoint's runs; `NA` if it is not listed, or
+# if logs of one name from several directories leave it unclear which is. A
 # checkpoint that lists no logs has only its name to go by.
 .CkpRunIndex <- function(ckp, logPaths) {
   if (is.null(ckp$logFilePaths)) return(seq_along(logPaths))
-  match(.FileKey(logPaths), .FileKey(ckp$logFilePaths))
+  run <- match(.FileKey(logPaths), .FileKey(ckp$logFilePaths))
+  run[run %in% run[duplicated(run)]] <- NA
+  run
 }
 
 
@@ -681,18 +733,18 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
   Recorded <- function(path) .ForwardSlashes(.AbsolutePath(path, runDir))
   logs <- Recorded(logs)[run]
   trees <- Recorded(trees)[run]
-  # Each place whose surroundings may have been copied, and where to.
-  from <- if (!is.null(ckp$mcmc$checkpointFile)) {
-    Recorded(ckp$mcmc$checkpointFile)
+  # Where a file went if it was copied along with the checkpoint.
+  WithCkp <- function(path) {
+    if (is.null(ckp$mcmc$checkpointFile)) return(path)
+    .RebasePath(path, dirname(Recorded(ckp$mcmc$checkpointFile)),
+                dirname(.AbsolutePath(ckpFile)))
   }
-  to <- if (!is.null(from)) ckpFile
   found <- trees
   for (i in which(!.SamePath(logs, logPaths))) {
-    beside <- mapply(
-      function(old, new) {
-        .RebasePath(trees[i], dirname(old), dirname(.AbsolutePath(new)))
-      },
-      c(logs[i], from), c(logPaths[i], to)
+    beside <- c(
+      .RebasePath(trees[i], dirname(logs[i]),
+                  dirname(.AbsolutePath(logPaths[i]))),
+      if (.SamePath(WithCkp(logs[i]), logPaths[i])) WithCkp(trees[i])
     )
     own <- file.exists(beside) & !.SamePath(beside, trees[i])
     found[i] <- c(beside[own], "")[1]
@@ -905,8 +957,19 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
 }
 
 
-# Say which logs of the same name are being passed over.
-.NoteOtherLogs <- function(logFile, logPaths) {
+# Say which logs of the same name are being passed over, and which of the
+# job's are lost.
+.NoteOtherLogs <- function(logFile, logPaths, ckp) {
+  key <- .FileKey(logPaths)
+  lost <- ckp$logFilePaths[!.FileKey(ckp$logFilePaths) %in% key]
+  if (length(lost) && !any(.FileKey(c(logFile, .LogName(logFile))) %in% key)) {
+    cli::cli_warn(c(
+      "Recovering only {length(logPaths)} of the job's \\
+       {length(ckp$logFilePaths)} runs.",
+      "x" = "Cannot find {.file {basename(lost)}} beside \\
+             {.file {logPaths[1]}}."
+    ))
+  }
   logs <- unlist(.LogsNamed(logFile))
   others <- setdiff(logs[.IsFile(logs)], logPaths)
   if (length(others)) {

@@ -73,6 +73,47 @@ test_that("no two log names share a file (#653)", {
   )
   expect_identical(MkLogPaths("beta0.5", 2L),
                    c("beta0.5_1.log", "beta0.5_2.log"))
+  expect_identical(MkLogPaths("beta0.5_a", 1L), "beta0.5_a.log")
+})
+
+test_that("a job does not take over an old job's files (#653)", {
+  dir <- withr::local_tempdir()
+  raw <- file.path(dir, "beta0.5")
+  FakeLog(raw, 1)
+  trees <- file.path(dir, "beta0_trees.nwk")
+  FakeCkp(file.path(dir, "beta0.ckp"), raw, trees, logFile = raw)
+  new <- file.path(dir, c("beta0", "beta0.log"))
+  for (log in new) {
+    expect_error(MkPrimeMCMC(logFile = log), "beta0\\.5")
+    # RunMkPrime() names a checkpoint of its own.
+    expect_error(MkPrimeMCMC(logFile = log, checkpointFile = FALSE,
+                             treeFile = FALSE), "beta0\\.ckp")
+    expect_error(MkPrimeMCMC(logFile = log, checkpointFile = "my.ckp",
+                             nRuns = 1L), "beta0_trees\\.nwk")
+    expect_no_error(MkPrimeMCMC(logFile = log, checkpointFile = "my.ckp",
+                                treeFile = FALSE))
+  }
+  # The old job's own names are still its own.
+  expect_identical(MkPrimeMCMC(logFile = raw)$checkpointFile,
+                   file.path(dir, "beta0.ckp"))
+})
+
+test_that("numbered runs do not take over a job of that name (#653)", {
+  dir <- withr::local_tempdir()
+  one <- file.path(dir, "rep_1.log")
+  FakeLog(one, 1)
+  FakeCkp(file.path(dir, "rep_1.ckp"), one, logFile = one)
+  rep <- file.path(dir, "rep.log")
+  expect_error(MkPrimeMCMC(logFile = rep, nRuns = 2L), "rep_1\\.log")
+  expect_no_error(MkPrimeMCMC(logFile = rep, nRuns = 1L))
+  expect_no_error(MkPrimeMCMC(logFile = one, nRuns = 1L))
+
+  # Nor a job of that name, the runs. A worker's checkpoint is its job's own.
+  logs <- .LogFilePaths(rep, 2L)
+  FakeCkp(file.path(dir, "rep.ckp"), logs, logFile = rep)
+  FakeCkp(file.path(dir, "rep_1.ckp"), logs[1], logFile = rep)
+  expect_error(MkPrimeMCMC(logFile = one, nRuns = 1L), "rep_1\\.log")
+  expect_no_error(MkPrimeMCMC(logFile = rep, nRuns = 2L))
 })
 
 test_that("jobs with dotted log names keep to their own files (#653)", {
@@ -143,6 +184,12 @@ test_that("an old log whose job cannot be found is reported (#653)", {
   writeLines("not a checkpoint", file.path(dir, "beta0.ckp"))
   expect_warning(mcmc <- MkPrimeMCMC(logFile = raw), "beta0\\.5")
   expect_identical(basename(mcmc$logFile), "beta0.5.log")
+
+  # A resume can rebuild that checkpoint from a run's.
+  FakeCkp(file.path(dir, "beta0_2.ckp"), .LogFilePaths(raw, 2L)[2],
+          logFile = raw)
+  expect_identical(MkPrimeMCMC(logFile = raw)$logFile, raw)
+  unlink(file.path(dir, "beta0_2.ckp"))
 
   # The checkpoint has since become another job's.
   FakeCkp(file.path(dir, "beta0.ckp"), file.path(dir, "beta0.7"),
@@ -219,7 +266,8 @@ test_that("MkPrimeRecover() prefers the exact log (#656)", {
 
   # A run without its log does not hide the others.
   unlink(c(log, numbered[1]))
-  expect_identical(MkPrimeRecover(log)$logFile, numbered[2])
+  expect_warning(rec <- MkPrimeRecover(log), "rep_1\\.log")
+  expect_identical(rec$logFile, numbered[2])
 })
 
 test_that("a fresh run leaves another job's numbered log alone (#656)", {
@@ -285,6 +333,35 @@ test_that("MkPrimeRecover() finds a moved job's trees beside its checkpoint", {
   ck$mcmc$checkpointFile <- "/old/run.ckp"
   saveRDS(ck, ckp)
   expect_length(MkPrimeRecover(log, checkpointFile = ckp)$trees, 5L)
+
+  # But not those of a log that did not move with it.
+  other <- file.path(root, "run.log")
+  FakeLog(other, 1)
+  expect_warning(rec <- MkPrimeRecover(other, checkpointFile = ckp),
+                 "without trees")
+  expect_length(rec$trees, 0L)
+})
+
+test_that("MkPrimeRecover() keeps jobs with one log name apart", {
+  root <- withr::local_tempdir()
+  logs <- file.path(root, 1:2, "run.log")
+  for (i in 1:2) {
+    dir.create(dirname(logs[i]))
+    FakeLog(logs[i], i)
+    nwk <- file.path(root, i, "run_trees.nwk")
+    FakeTrees(nwk, 3L + i)
+    FakeCkp(file.path(root, i, "run.ckp"), logs[i], nwk,
+            runs = list(list(thin = 10L * i)))
+  }
+  # Job 1 has moved since.
+  file.rename(file.path(root, 1), file.path(root, 3))
+  logs[1] <- file.path(root, 3, "run.log")
+  rec <- MkPrimeRecover(logs)
+  for (i in 1:2) {
+    expect_length(rec$per_run[[i]]$trees[[1]]$tip.label, i + 3L)
+    # The first job's thin is not the second's.
+    expect_null(rec$per_run[[i]]$thin)
+  }
 })
 
 test_that("MkPrimeRecover() of one run takes that run's trees and thin", {

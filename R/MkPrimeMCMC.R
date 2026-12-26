@@ -555,7 +555,7 @@ MkPrimeMCMC <- function(
     if (!is.character(logFile) || length(logFile) != 1L) {
       cli::cli_abort("{.arg logFile} must be a length-1 character string or NULL.")
     }
-    files <- .JobFiles(logFile, checkpointFile)
+    files <- .JobFiles(logFile, checkpointFile, treeFile, nRuns)
     logFile <- files$log
     if (is.null(treeFile)) treeFile <- files$tree
     if (is.null(checkpointFile)) checkpointFile <- files$ckp
