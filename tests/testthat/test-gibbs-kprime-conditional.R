@@ -4,9 +4,10 @@
 # the enumerated conditional is valid with no burn-in or mixing assumption.
 #
 # The conditional is enumerated over the candidates the sweep itself considers
-# (kprime_sweep_candidates), which stop where the weight falls below a
-# negligible fraction of the maximum: far short of any fixed cap on the k'
-# range, so the test does not depend on where that cap sits.
+# (kprime_sweep_candidates).  Under the default prior these stop where the
+# weight falls below a negligible fraction of the maximum, far short of the cap
+# on k'; the heavier beta-geometric tail runs to the cap, which the prior
+# shares.
 #
 # Sampling from the square root of the conditional (a flattened draw) gives
 # chi-squared ~ 14000 on ~60 df.
@@ -58,9 +59,10 @@
                       draws[i, ] < kObs[[i]] + nCand[[i]]))
     observed <- tabulate(draws[i, ] - kObs[[i]] + 1L, nCand[[i]])
     expected <- Conditional(i) * nDraw
-    # Pool the sparse tail into one bin of expectation >= 5.
+    # Pool every bin past the last of expectation >= 5, however long the tail,
+    # into one that also reaches 5.
     tailSum <- rev(cumsum(rev(expected)))
-    m <- max(which(tailSum >= 5))
+    m <- min(max(which(tailSum >= 5)), max(which(expected >= 5)) + 1L)
     obsBins <- c(observed[seq_len(m - 1L)], sum(observed[m:nCand[[i]]]))
     expBins <- c(expected[seq_len(m - 1L)], tailSum[[m]])
     chiSq <- chiSq + sum((obsBins - expBins)^2 / expBins)
