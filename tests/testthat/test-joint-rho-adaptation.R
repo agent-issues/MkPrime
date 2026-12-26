@@ -82,6 +82,11 @@ test_that("a default-length run adapts every joint-move correlation", {
   list(tree = tree, pd = MatrixToPhyDat(mat))
 }
 
+# rho is undefined if either parameter keeps one value throughout the rows that
+# estimate it. The adaptive schedule proposes `tree_length` about six times in
+# those 1000 iterations, so now and then no proposal is accepted.
+.rhoWeights <- c(tree_length = 0.2, rate_log_sd = 0.2)
+
 test_that("without tuning, rho is estimated from the first Sample rows (#405)", {
   skip_under_memcheck()
   skip_on_cran()
@@ -100,7 +105,8 @@ test_that("without tuning, rho is estimated from the first Sample rows (#405)", 
   # Default warmup, nIter / 2, holds at most 20 of the 50 snapshots it needs.
   result <- allow_warning(
     RunMkPrime(data$pd, data$tree, mcmc = MkPrimeMCMC(
-      nIter = 20000L, nRuns = 1L, nCore = 1L, autoTune = FALSE
+      nIter = 20000L, nRuns = 1L, nCore = 1L, autoTune = FALSE,
+      moveWeights = .rhoWeights
     )),
     "stabilis"
   )
@@ -119,6 +125,7 @@ test_that("a rho pending in Sample survives a checkpoint (#405)", {
   Job <- function(...) {
     MkPrimeMCMC(nIter = 4000L, minWarmup = 2000L, maxWarmup = 2000L,
                 nRuns = 1L, nCore = 1L, thin = 20L, autoTune = FALSE,
+                moveWeights = .rhoWeights,
                 checkpointFile = ckpFile, cancelFile = cancelFile, ...)
   }
   # 500 iterations at thin 20 save 25 rows: half of what rho needs.

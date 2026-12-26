@@ -160,3 +160,51 @@ test_that("RunMkPrime logs and checkpoints integer parameters", {
   expect_gt(nrow(resumed$samples), nrow(s))
   expect_true(all(resumed$samples[, "toy_switch"] %in% 0:1))
 })
+
+test_that("a claim is refused beside a user partition (#630)", {
+  fx <- ClaimFixture()
+  model <- MkPrimeModel(coding = "none", extensions = ToyClaim())
+  RunWith <- function(partition) {
+    RunMkPrime(
+      fx$pd, fx$tree, neomorphic = 1:6, partition = partition,
+      unlink = character(0), model = model,
+      mcmc = MkPrimeMCMC(nRuns = 1L, nIter = 20L, thin = 1L, minWarmup = 10L,
+                         maxWarmup = 10L, autoTune = FALSE, maxTime = 30)
+    )
+  }
+  expect_error(RunWith(rep(1L, 14)), "claims.*partition")
+  expect_error(RunWith(rep(1:2, 7)), "claims.*partition")
+})
+
+# The R refusal keeps RunMkPrime() from reaching this state.
+test_that("moves run when a claim empties a one-class partition (#630)", {
+  fx <- ClaimFixture()
+  mat <- fx$mkd$matrix[, 1:6]
+  storage.mode(mat) <- "character"
+  mat[is.na(mat)] <- "?"
+  mkd <- MkPrimeData(TreeTools::MatrixToPhyDat(mat), neomorphic = 1:6)
+  model <- MkPrime:::.FinalizeModel(
+    MkPrimeModel(coding = "none", extensions = ToyClaim()), fx$tree, mkd
+  )
+  state <- MkPrime:::.InitState(fx$tree, mkd, model)
+  dataPtr <- MkPrime:::.InitMcmcData(mkd, model)
+  statePtr <- MkPrime:::.DeserialiseChain(c(
+    state[setdiff(names(state), "tree")],
+    list(edge = state$tree$edge, class_rate_log_sd = state$rate_log_sd,
+         class_w = 1, class_rate = 1, nChar_c = mkd$nChar)
+  ))
+  fill_partition_cache(dataPtr, statePtr)
+  allocate_cl_workspace(dataPtr, statePtr)
+
+  set.seed(630L)
+  accepted <- 0L
+  for (type in rep(c(0L, 4L, 5L, 6L), 10L)) {
+    accepted <- accepted +
+      do_move_cpp(dataPtr, statePtr, type, 0L, 0.6, 1.0, 1L, 1.0)
+  }
+  s <- get_mcmc_state(statePtr)
+  expect_true(s$usePartitioned)
+  expect_gt(accepted, 0L)
+  expect_identical(s$logLik, 0)
+  expect_true(is.finite(s$extLogLik))
+})

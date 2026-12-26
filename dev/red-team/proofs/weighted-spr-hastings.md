@@ -50,8 +50,7 @@ same trees, and
 
     candW_y[merged][b] = selfW_x[b],    sumM_y = sumM_x,
 
-term for term — the shared `exp(-beta * globalMax)` offset included, since
-the two log-likelihood multisets are identical.
+term for term, since the two log-likelihood multisets are identical.
 
 Note what the reverse move *is*: reaching `x` from `y` is a **candidate**
 draw, onto the merged edge, not `y`'s self-draw. That is why `selfW` legibly
@@ -82,7 +81,12 @@ from §2 is needed across directions. Hence
           - log( sum_b candW[c][b] * dbeta(f_new | b) )
           + log(lReg) - log(lMerge)
 
-which is what `bin_mixture_logdensity` now computes.
+with `selfW[b] = exp(beta * selfLL[b])` and `candW` likewise. `log_bin_mixture`
+evaluates both sums from the log weights `beta * LL`, so a position far below
+the best candidate keeps its finite reverse density (issue #562): exponentials
+offset by the global maximum all underflow once `beta * (selfMax - globalMax)`
+falls below about -745. The two sums must share one offset; a separate offset
+for each would bias the ratio by its difference, unseen at `beta = 0`.
 
 **Orientation check.** The fraction always denotes the *above* part: the
 forward candidate sets `absLen[rr] = mids[b] * lReg` on the edge `par(rr) -> u`,
@@ -138,6 +142,13 @@ draws. `nTip = 6`.
 The uncorrected kernel drives fractions toward the extremes: the smallest
 comes out 25% below its target mean. Gate:
 `tests/testthat/test-weighted-spr-invariance.R`.
+
+`beta = 0` leaves every weight at 1, so two further gates in the same file
+score the weights. On five tips, topology frequencies at `beta = 1` and `0.4`
+match the fifteen posterior masses integrated by Monte Carlo. On four tips and
+500 characters that all conflict with the start tree, where `selfW` would
+underflow, the acceptance rate matches the one enumerated in R from the
+densities above.
 
 ## 6. The sibling moves
 

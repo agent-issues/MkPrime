@@ -238,12 +238,15 @@ test_that("GSPR-002: accepted gibbs_spr recomputes logPrior, not the stored valu
   ctx    <- .CandContext(seed = 13L)
   state0 <- MkPrime:::.InitState(ctx$tree, ctx$mkd, ctx$model)
   correct <- state0$log_prior
-  # Poison the stored prior: only a commit path that RECOMPUTES the prior
-  # can restore the correct value (the branch prior is flat Dirichlet, so
-  # the true prior is invariant across gibbs_spr moves).
-  state0$log_prior <- correct - 123.45
+  # Poison the stored prior, by scoring it under another tree-length prior:
+  # only a commit path that RECOMPUTES the prior can restore the correct value
+  # (the branch prior is flat Dirichlet, so the true prior is invariant across
+  # gibbs_spr moves).
+  poison <- ctx$model
+  poison$treeLengthRate <- 1000 * poison$treeLengthRate
   sp <- MkPrime:::.InitMcmcChain(state0)
-  fill_partition_cache(ctx$dataPtr, sp)
+  fill_partition_cache(MkPrime:::.InitMcmcData(ctx$mkd, poison), sp)
+  expect_lt(get_mcmc_state(sp)$logPrior, correct - 100)
   allocate_cl_workspace(ctx$dataPtr, sp)
 
   set.seed(2)
