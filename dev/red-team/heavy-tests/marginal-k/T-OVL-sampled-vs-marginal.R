@@ -8,14 +8,17 @@
 # --------------------------------------
 # The deterministic RB identity (test-marginal-k-rb-free-topology.R) already
 # proves marginal_k and sampled_k share the SAME target posterior to 1e-7 on
-# arbitrary trees. That is a *likelihood-target* check. It does NOT exercise the
-# move machinery: a topology/branch move can commit the correct logLik of
-# wherever it landed (coherence-sweep gap = 0) yet still PROPOSE from a biased
-# distribution. The committed-logLik sweep cannot see proposal bias. THIS harness
-# can: if any enabled move samples the wrong target, the marginal_k posterior on
-# (tree_length, rate_log_sd, p) drifts away from the sampled_k posterior beyond
-# Monte-Carlo error. So this is the *acceptance gate* for re-enabling any move
-# under marginal_k (FREEZE-003 "efficiency tomorrow"), not redundant confirmation.
+# arbitrary trees. That is a *likelihood-target* check: it does not exercise the
+# move machinery, where a move can commit the correct logLik of wherever it
+# landed yet PROPOSE from a biased distribution. Here such a move shows up if it
+# biases the two arms' posteriors on (tree_length, rate_log_sd, p) differently.
+#
+# WHAT A PASS DOES NOT SHOW
+# -------------------------
+# That a move used by BOTH modes is correct. Its bias can be the same, or nearly
+# so, in each arm and cancel in the comparison. Only a test against a known
+# target shows that: see tests/testthat/test-*-invariance.R. A PASS here is not
+# enough to enable a move.
 #
 # DESIGN (three fixes over the legacy version that false-FAILed)
 # --------------------------------------------------------------
@@ -26,17 +29,21 @@
 #     simulate under JC with kTrue ~ 2 + Geo(p_true) (the inference rate
 #     convention, SBC-HARNESS-003) so a real fraction of characters have
 #     kObs < kTrue: the k' posterior has genuine spread and p is identifiable.
-#  2. EQUIVALENCE-within-Monte-Carlo-error, not a difference test. KS assumes iid;
-#     MCMC draws are autocorrelated, so KS treats effective-n as inflated and
-#     over-rejects (the legacy false-FAIL). With enough draws KS rejects ANY two
-#     finite chains. We instead test |mean_S - mean_M| (and |sd_S - sd_M|) against
-#     an autocorrelation-corrected combined standard error, computed by BATCH
-#     MEANS (self-contained; no coda dependency).
-#  3. ESS FLOOR, pre-registered. An equivalence test with tiny ESS has huge bands
-#     => vacuous pass. Cells below the floor report INCONCLUSIVE, never PASS.
+#  2. EQUIVALENCE-within-Monte-Carlo-error, not a KS test, which assumes iid draws
+#     and so over-rejects on MCMC output. |mean_S - mean_M| and |log(sd_S / sd_M)|
+#     are each compared with a standard error from BATCH MEANS, of the draws and
+#     of their squared deviations. Neither assumes a shape for the posterior.
+#     ALPHA is the chance that any test in the grid fails two equal posteriors.
+#  3. ESS TARGETS set by the difference the tests must be able to see: MEAN_TOL
+#     posterior SDs, or an SD_TOL-fold ratio of sds. Short of its target, a
+#     cell/param is INCONCLUSIVE, never PASS.
 #
-# Matched seeds (common random numbers) start both modes from an identical RNG
-# stream so the comparison isolates systematic move bias from seed noise.
+# BUDGET. A pilot of each arm sets the length of a separate main run, so that no
+# chain is stopped because its own ESS looked good. At 1-1.3 ms (sampled_k) and
+# 5.5-6.6 ms (marginal_k) an iteration, a default cell needs roughly 0.5-1 million
+# iterations per arm: 1-2.5 hours, or about 5 at the MAX_ITER cap.
+#
+# The arms have different seeds: the standard errors assume independent chains.
 #
 # PARAMETERISED ON MOVE-CONFIG (Phase 2 reuse): set env MARGINAL_K_OVL_EXTRA to a
 # comma list of MkPrimeMCMC flags to force ON under BOTH modes, e.g.
@@ -55,7 +62,10 @@ source("dev/red-team/heavy-tests/run-stamp.R")
 # Knobs are env-overridable (so a runner/Hamilton task can resize without editing):
 #   MARGINAL_K_OVL_NTIP, _NCHAR  : comma lists of ints   (e.g. "8,16")
 #   MARGINAL_K_OVL_REP           : reps per cell
-#   MARGINAL_K_OVL_ITER, _WARM   : chain length / warmup
+#   MARGINAL_K_OVL_WARM          : warmup, on top of every length below
+#   MARGINAL_K_OVL_PILOT         : pilot length
+#   MARGINAL_K_OVL_MAXITER       : cap on the main run
+#   MARGINAL_K_OVL_ITER          : fixed length of the main run; no pilot
 #   MARGINAL_K_OVL_CELL          : 1-based index; run ONLY that cell (Hamilton array)
 .env_ints <- function(key, default) {
   v <- Sys.getenv(key, unset = "")
@@ -70,14 +80,23 @@ source("dev/red-team/heavy-tests/run-stamp.R")
 GRID_NTIP  <- .env_ints("MARGINAL_K_OVL_NTIP",  c(8L, 16L))
 GRID_NCHAR <- .env_ints("MARGINAL_K_OVL_NCHAR", c(24L, 48L))
 N_REP      <- .env_int("MARGINAL_K_OVL_REP",  4L)   # replicate datasets per cell
-N_ITER     <- .env_int("MARGINAL_K_OVL_ITER", 60000L) # post-warmup; long => ESS over floor
 N_WARM     <- .env_int("MARGINAL_K_OVL_WARM", 8000L)
+N_PILOT    <- .env_int("MARGINAL_K_OVL_PILOT", 60000L)
+MAX_ITER   <- .env_int("MARGINAL_K_OVL_MAXITER", 2000000L)
+N_ITER     <- .env_int("MARGINAL_K_OVL_ITER", NA_integer_)
+ESS_MARGIN <- 2           # a pilot's ESS estimate is noisy and tends to be high
+N_STORE    <- 5000L       # draws kept per run, at least
+MAX_HOURS  <- 5           # wall-clock limit per run
 P_TRUE     <- 0.25        # k' ~ 2 + Geo(0.25): mean ~5 states. Low p keeps a real
                           # fraction of characters with kObs<kTrue even at 16 tips
                           # (more tips observe more states), so k' spread + p
                           # identifiability survive => the marginalisation is exercised.
-Z_BAR      <- 3.0         # equivalence band: |Delta| < Z_BAR * combined SE
-ESS_FLOOR  <- 200L        # per param per mode; below => INCONCLUSIVE
+N_BATCH    <- 50L         # per chain: about 8 or more effective draws in each
+ALPHA      <- 0.05        # false-FAIL rate of the whole grid
+POWER      <- 0.8         # chance of seeing a difference of the size below
+MEAN_TOL   <- 0.25        # between means, in posterior SDs
+SD_TOL     <- 1.25        # ratio of sds
+ESS_FLOOR  <- 200         # targets never fall below this
 PARAMS     <- c("tree_length", "rate_log_sd", "p")
 MIN_CONCLUSIVE <- 0.5     # PASS needs this fraction of each param's cells
 
@@ -98,8 +117,16 @@ QUICK <- identical(Sys.getenv("MARGINAL_K_OVL_QUICK", unset = ""), "1")
 if (QUICK) {
   GRID_NTIP <- 8L; GRID_NCHAR <- 24L; N_REP <- 1L
   N_ITER <- 1500L; N_WARM <- 500L
-  message("[T-OVL] QUICK smoke: 1 cell (8x24), N_ITER=1500 — end-to-end + diagnostics only")
+  message("[T-OVL] QUICK smoke: 1 cell (8x24), 1500 iterations: end-to-end check only")
 }
+
+# Two tests, of mean and sd, for each parameter of each cell in the full grid.
+N_TEST <- 2L * length(PARAMS) * length(GRID_NTIP) * length(GRID_NCHAR) * N_REP
+Z_CRIT <- stats::qt(1 - ALPHA / (2 * N_TEST), df = 2L * (N_BATCH - 1L))
+# With both arms at its target, a test has POWER to see its tolerance.
+ESS_MEAN <- max(ESS_FLOOR,
+                2 * ((Z_CRIT + stats::qnorm(POWER)) / MEAN_TOL) ^ 2)
+ESS_SD <- max(ESS_FLOOR, ((Z_CRIT + stats::qnorm(POWER)) / log(SD_TOL)) ^ 2)
 
 OUT_DIR <- "dev/red-team/heavy-tests/marginal-k"
 dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
@@ -178,50 +205,98 @@ simulate_dataset <- function(nTip, nChar, seed) {
 }
 
 # ---------------------------------------------------------------------------
-# Batch-means MCSE / ESS (autocorrelation-corrected, self-contained)
-# MCSE(mean) = sd(batch means)/sqrt(a); ESS = var(x) / MCSE^2.
+# Batch-means standard errors and the test of one parameter
 # ---------------------------------------------------------------------------
 
+# `ess_sd` is on the scale of `ess`: the number of independent NORMAL draws whose
+# log sd would have the same standard error. Heavy tails lower it.
 bm_stats <- function(x) {
-  x <- x[is.finite(x)]
-  n <- length(x)
-  if (n < 16L) return(list(mean = mean(x), sd = stats::sd(x),
-                           mcse = NA_real_, ess = NA_real_, n = n))
-  a <- floor(sqrt(n))                                  # number of batches
-  b <- floor(n / a)                                    # batch size
-  x <- x[(n - a * b + 1L):n]                           # keep last a*b (drop warmup remainder)
-  bm <- colMeans(matrix(x, nrow = b, ncol = a))        # column k = batch k
-  mcse <- stats::sd(bm) / sqrt(a)
-  v    <- stats::var(x)
-  ess  <- if (mcse > 0) v / (mcse^2) else NA_real_
-  list(mean = mean(x), sd = sqrt(v), mcse = mcse, ess = ess, n = length(x))
+  b <- length(x) %/% N_BATCH
+  x <- utils::tail(x, b * N_BATCH)
+  v <- stats::var(x)
+  if (b < 2L || !is.finite(v) || v == 0) {
+    return(list(mean = mean(x), sd = sqrt(v), se_mean = NA_real_,
+                se_log_sd = NA_real_, ess = NA_real_, ess_sd = NA_real_))
+  }
+  Mcse <- function(y) stats::sd(colMeans(matrix(y, nrow = b))) / sqrt(N_BATCH)
+  se_mean <- Mcse(x)
+  se_log_sd <- Mcse((x - mean(x)) ^ 2) / (2 * v)
+  # Return:
+  list(mean = mean(x), sd = sqrt(v), se_mean = se_mean, se_log_sd = se_log_sd,
+       ess = v / se_mean ^ 2, ess_sd = 1 / (2 * se_log_sd ^ 2))
 }
 
-# Equivalence verdict for one parameter, comparing two chains.
+# Equivalence verdict for one parameter, comparing two chains. A chain that never
+# moves, or leaves the reals, is a FAIL: as INCONCLUSIVE it could hide in a PASS.
 compare_param <- function(xs, xm) {
-  s <- bm_stats(xs); m <- bm_stats(xm)
-  ess_ok <- is.finite(s$ess) && is.finite(m$ess) &&
-            s$ess >= ESS_FLOOR && m$ess >= ESS_FLOOR
-  # standardised mean difference
-  se_mean <- sqrt(s$mcse^2 + m$mcse^2)
-  d_mean  <- if (is.finite(se_mean) && se_mean > 0)
-               abs(s$mean - m$mean) / se_mean else NA_real_
-  # standardised sd difference: MCSE(sd) ~ sd / sqrt(2*ESS)
-  se_sd <- sqrt(s$sd^2 / (2 * s$ess) + m$sd^2 / (2 * m$ess))
-  d_sd  <- if (is.finite(se_sd) && se_sd > 0)
-             abs(s$sd - m$sd) / se_sd else NA_real_
-  status <- if (!ess_ok) "INCONCLUSIVE"
-            else if (is.finite(d_mean) && is.finite(d_sd) &&
-                     d_mean < Z_BAR && d_sd < Z_BAR) "PASS"
-            else "FAIL"
+  s <- bm_stats(xs)
+  m <- bm_stats(xm)
+  broken <- any(!is.finite(c(xs, xm))) || s$sd %in% 0 || m$sd %in% 0
+  d_mean <- abs(s$mean - m$mean) / sqrt(s$se_mean ^ 2 + m$se_mean ^ 2)
+  d_sd <- abs(log(s$sd / m$sd)) / sqrt(s$se_log_sd ^ 2 + m$se_log_sd ^ 2)
+  mean_ok <- isTRUE(min(s$ess, m$ess) >= ESS_MEAN)
+  sd_ok <- isTRUE(min(s$ess_sd, m$ess_sd) >= ESS_SD)
+  status <- if (broken || (mean_ok && d_mean > Z_CRIT) ||
+                  (sd_ok && d_sd > Z_CRIT)) {
+    "FAIL"
+  } else if (mean_ok && sd_ok) {
+    "PASS"
+  } else {
+    "INCONCLUSIVE"
+  }
+  # Return:
   list(status = status,
        mean_s = s$mean, mean_m = m$mean, d_mean = d_mean,
        sd_s = s$sd, sd_m = m$sd, d_sd = d_sd,
-       ess_s = s$ess, ess_m = m$ess)
+       ess_s = s$ess, ess_m = m$ess,
+       ess_sd_s = s$ess_sd, ess_sd_m = m$ess_sd)
+}
+
+# Main-run length that should bring every parameter to its ESS targets, from a
+# pilot's draws and the number of iterations they span.
+MainIter <- function(samples, nIter) {
+  shortfall <- vapply(PARAMS, function(pn) {
+    s <- bm_stats(samples[, pn])
+    max(ESS_MEAN / s$ess, ESS_SD / s$ess_sd)
+  }, double(1L))
+  need <- ESS_MARGIN * nIter * max(shortfall)
+  # Return:
+  if (is.finite(need)) {
+    as.integer(min(MAX_ITER, max(N_PILOT, ceiling(need))))
+  } else {
+    MAX_ITER
+  }
+}
+
+# Which arms' move schedules each requested flag changes. A flag that changes
+# neither would label a verdict with a move that the run did not test.
+ExtraArms <- function(extra, nTip, nChar, pkg = asNamespace("MkPrime")) {
+  modes <- c("sampled_k", "marginal_k")
+  Schedule <- function(flags, mode) {
+    mcmc <- do.call(pkg$MkPrimeMCMC,
+                    c(list(autoTune = FALSE, nRuns = 1L, nChains = 1L), flags))
+    suppressMessages(pkg$.BuildMoves(
+      nEdge = 2L * nTip - 3L, nTrans = nChar, hasNeo = FALSE, mcmc = mcmc,
+      kPrimePrior = "geometric", likelihoodMode = mode
+    ))
+  }
+  arms <- vapply(names(extra), function(flag) {
+    without <- extra[names(extra) != flag]
+    changed <- vapply(modes, function(mode) {
+      !identical(Schedule(extra, mode), Schedule(without, mode))
+    }, logical(1L))
+    paste(modes[changed], collapse = " and ")
+  }, "")
+  if (any(arms == "")) {
+    stop("MARGINAL_K_OVL_EXTRA: ", toString(names(arms)[arms == ""]),
+         " changes the move schedule of neither arm, so this run would not ",
+         "test it.", call. = FALSE)
+  }
+  arms
 }
 
 # ---------------------------------------------------------------------------
-# One-cell run: both modes on the same dataset, matched seed, same schedule.
+# One-cell run: both modes on the same dataset, with the same move flags.
 # ---------------------------------------------------------------------------
 
 run_cell <- function(nTip, nChar, rep) {
@@ -231,35 +306,46 @@ run_cell <- function(nTip, nChar, rep) {
   message(sprintf("[T-OVL] %s : frac_latent=%.2f (kObs<kTrue) ...",
                   cell_name, sim$frac_latent))
 
-  run_one <- function(mode) {
+  # `stream` gives each run its own seed.
+  run_one <- function(mode, nIter, stream) {
     model <- suppressMessages(MkPrimeModel(kPrimePrior    = "geometric",
                                            likelihoodMode = mode,
                                            coding         = "variable"))
-    # Pin thinning to store ~2000 draws so the batch-means ESS estimate is not
-    # artificially capped below ESS_FLOOR by too few stored samples.
-    thin_n <- max(1L, round(N_ITER / 2000L))
-    mcmc_args <- c(list(nIter = N_ITER, thin = thin_n,
+    mcmc_args <- c(list(nIter = N_WARM + nIter,
+                        thin = max(1L, nIter %/% N_STORE),
                         minWarmup = N_WARM, maxWarmup = N_WARM,
+                        maxTime = MAX_HOURS * 3600,
                         autoTune = FALSE, nRuns = 1L, nChains = 1L),
                    EXTRA_MCMC)
     mcmc <- do.call(MkPrimeMCMC, mcmc_args)
-    set.seed(seed)   # common random numbers across modes
-    suppressMessages(suppressWarnings(
+    setTimeLimit(elapsed = 1.1 * MAX_HOURS * 3600)
+    on.exit(setTimeLimit())
+    set.seed(seed + 100000L * stream)
+    fit <- suppressMessages(suppressWarnings(
       RunMkPrime(sim$mkd, sim$tree, model = model, mcmc = mcmc, overwrite = TRUE)
     ))
+    # Return:
+    list(samples = fit$samples[, PARAMS, drop = FALSE],
+         nIter = nrow(fit$samples) * mcmc_args$thin)
   }
-
-  fit_s <- run_one("sampled_k")
-  fit_m <- run_one("marginal_k")
-
-  cmp <- list()
-  for (pn in PARAMS) {
-    if (pn %in% colnames(fit_s$samples) && pn %in% colnames(fit_m$samples)) {
-      cmp[[pn]] <- compare_param(fit_s$samples[, pn], fit_m$samples[, pn])
+  run_arm <- function(mode, stream) {
+    n <- N_ITER
+    if (is.na(n)) {
+      pilot <- run_one(mode, N_PILOT, stream)
+      n <- MainIter(pilot$samples, pilot$nIter)
     }
+    run_one(mode, n, stream + 1L)
   }
+
+  fit_s <- run_arm("sampled_k", 1L)
+  fit_m <- run_arm("marginal_k", 3L)
+
+  cmp <- lapply(stats::setNames(nm = PARAMS), function(pn) {
+    compare_param(fit_s$samples[, pn], fit_m$samples[, pn])
+  })
   list(cell = cell_name, seed = seed, frac_latent = sim$frac_latent,
-       extra = names(EXTRA_MCMC), cmp = cmp)
+       extra = names(EXTRA_MCMC), n_iter = c(fit_s$nIter, fit_m$nIter),
+       cmp = cmp)
 }
 
 # Verdict over every cell's status, named by parameter. INCONCLUSIVE counts as
@@ -286,9 +372,15 @@ if (sys.nframe() == 0L) {
   grid <- grid[order(grid$nTip, grid$nChar, grid$rep), , drop = FALSE]
   cell_sel <- .env_int("MARGINAL_K_OVL_CELL", NA_integer_)
   tag <- if (length(EXTRA_MCMC)) paste(names(EXTRA_MCMC), collapse = "+") else "gated"
+  cell_rds <- function(i) {
+    file.path(OUT_DIR, sprintf("T-OVL-%s-cell%02d.rds", tag, i))
+  }
+  cores <- if (.Platform$OS.type == "windows") 1L else {
+    .env_int("SLURM_CPUS_PER_TASK", 1L)
+  }
   if (!is.na(cell_sel)) {
     rows <- cell_sel
-    out_rds <- file.path(OUT_DIR, sprintf("T-OVL-%s-cell%02d.rds", tag, cell_sel))
+    out_rds <- cell_rds(cell_sel)
   } else {
     rows <- seq_len(nrow(grid))
     out_rds <- file.path(OUT_DIR, sprintf("T-OVL-%s-results.rds", tag))
@@ -297,7 +389,7 @@ if (sys.nframe() == 0L) {
   vfile <- file.path(OUT_DIR, if (!is.na(cell_sel))
     sprintf("T-OVL-%s-cell%02d-verdict.txt", tag, cell_sel) else
     sprintf("T-OVL-%s-verdict.txt", tag))
-  SetAside(c(vfile, out_rds))
+  SetAside(unique(c(vfile, out_rds, cell_rds(rows))))
   writeLines("INCOMPLETE", vfile)
   # Loaded only now, so that a failed build leaves no earlier verdict standing.
   suppressPackageStartupMessages({
@@ -306,28 +398,42 @@ if (sys.nframe() == 0L) {
     library("ape")
     library("TreeTools")
   })
-  results <- list()
-  for (gi in rows) {
-    cell <- run_cell(grid$nTip[gi], grid$nChar[gi], grid$rep[gi])
-    results[[cell$cell]] <- cell
-    saveRDS(results, out_rds)
+  arms <- if (length(EXTRA_MCMC)) {
+    ExtraArms(EXTRA_MCMC, min(GRID_NTIP), min(GRID_NCHAR))
   }
+  # Cells run side by side in a job with several CPUs. Each saves its own result,
+  # so that a job cut short keeps the cells it finished.
+  results <- parallel::mclapply(rows, function(gi) {
+    cell <- run_cell(grid$nTip[gi], grid$nChar[gi], grid$rep[gi])
+    saveRDS(stats::setNames(list(cell), cell$cell), cell_rds(gi))
+    cell
+  }, mc.cores = cores, mc.preschedule = FALSE)
+  lost <- !vapply(results, is.list, logical(1L))
+  if (any(lost)) {
+    stop("No result from cell(s) ", toString(rows[lost]), ": ",
+         toString(unlist(results[lost])))
+  }
+  names(results) <- vapply(results, `[[`, "", "cell")
+  saveRDS(results, out_rds)
 
   statuses <- character(0L)
-  cat(sprintf("\n[T-OVL] schedule: %s | Z_BAR=%.1f ESS_FLOOR=%d\n",
+  cat(sprintf("\n[T-OVL] schedule: %s | Z_CRIT=%.2f ESS targets: mean %.0f, sd %.0f\n",
               if (length(EXTRA_MCMC)) paste(names(EXTRA_MCMC), collapse = "+")
-              else "PRODUCTION (gated)", Z_BAR, ESS_FLOOR))
+              else "PRODUCTION (gated)", Z_CRIT, ESS_MEAN, ESS_SD))
+  for (flag in names(arms)) {
+    cat(sprintf("[T-OVL] %s changes the schedule of %s\n", flag, arms[[flag]]))
+  }
   for (cn in names(results)) {
-    fl <- results[[cn]]$frac_latent
+    cat(sprintf("[T-OVL] %s : %d sampled_k, %d marginal_k iterations\n", cn,
+                results[[cn]]$n_iter[[1L]], results[[cn]]$n_iter[[2L]]))
     for (pn in names(results[[cn]]$cmp)) {
       r <- results[[cn]]$cmp[[pn]]
       statuses <- c(statuses, stats::setNames(r$status, pn))
-      cat(sprintf("[T-OVL] %s : %-12s : %-12s d_mean=%5.2f d_sd=%5.2f ESS=(%.0f,%.0f)\n",
-                  cn, pn, r$status,
-                  ifelse(is.finite(r$d_mean), r$d_mean, NA),
-                  ifelse(is.finite(r$d_sd), r$d_sd, NA),
-                  ifelse(is.finite(r$ess_s), r$ess_s, NA),
-                  ifelse(is.finite(r$ess_m), r$ess_m, NA)))
+      cat(sprintf(paste0(
+        "[T-OVL] %s : %-12s : %-12s d_mean=%5.2f d_sd=%5.2f ",
+        "ESS=(%.0f,%.0f) sd-ESS=(%.0f,%.0f)\n"
+      ), cn, pn, r$status, r$d_mean, r$d_sd, r$ess_s, r$ess_m, r$ess_sd_s,
+      r$ess_sd_m))
     }
   }
   verdict <- OvlVerdict(statuses)
@@ -336,6 +442,10 @@ if (sys.nframe() == 0L) {
               n_incon, length(statuses)))
   writeLines(c(verdict,
                sprintf("schedule: %s", tag),
+               sprintf("%s changes the schedule of %s", names(arms), arms),
+               sprintf(paste0("conclusive tests had %.0f%% power to see %.2f SD ",
+                              "between means and a %.2fx ratio of sds"),
+                       100 * POWER, MEAN_TOL, SD_TOL),
                sprintf("conclusive: %d / %d (PASS needs >= %.0f%% per param, no FAIL)",
                        sum(statuses == "PASS"), length(statuses),
                        100 * MIN_CONCLUSIVE)),
