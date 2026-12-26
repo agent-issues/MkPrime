@@ -33,7 +33,7 @@ real MH rate.
 
 ## marginal-k (likelihood-mode flag)
 
-> **The SBC passes and validation verdicts in this section predate `57628cf`
+> **The SBC passes and other MCMC results in this section predate `57628cf`
 > (2026-10-12)**, which replaced the ascertainment likelihood (likelihood
 > version 2). They describe the earlier likelihood and have not been rerun.
 
@@ -48,11 +48,9 @@ arm only; combinations with `empirical_geometric` / `beta_geometric` /
 boundary with a "not implemented in v1" error pointing to plan §11/§13
 in `dev/notes/2026-05-28-marginal-k-plan.md`.
 
-**Motivation.** EG-003: per-character u_post is prior-dominated at
-empirical tree lengths (Spearman(u_post, u_true) ≈ -0.1, see
-`dev/red-team/findings.md`). The k'_i state is a slow discrete
-coordinate that carries no information at scale (≥ 50 chars, mean edge
-≤ 0.05). Removing it via Rao-Blackwellisation preserves the marginal
+**Motivation.** The k'_i state is a slow discrete coordinate, weakly
+informed by the data: in EG-003, Spearman(u_post, u_true) ≈ +0.31 for both
+arms (agent-issues/MkPrime#54). Removing it via Rao-Blackwellisation preserves the marginal
 posterior on (tree, μ, σ, p), removes the case-25 sweep cost, and (per
 Rao-Blackwell intuition) should improve ESS/sec on tree_length / p.
 
@@ -394,7 +392,7 @@ heavy-test PENDING (T-OVL). Per-character u not sampled — explicit
 non-feature; sampled-k mode remains for users who need per-char u_post.
 
 **Evaluation.** Default mode for the geometric arm at scale (≥ 100 tips).
-Validated before `57628cf` (rerun pending): sampled_k SBC 2-batch PASS (2026-06-02); free-topology
+SBC results predate `57628cf` (rerun pending): sampled_k SBC 2-batch PASS (2026-06-02); free-topology
 freeze fixed + RB-equivalence deterministically verified (2026-06-02); Hamilton
 SBC for `marginal_k + geometric` Model A default p AD = 0.862 PASS (2026-06-04).
 Sampled-k retained as a callable mode for comparability, backwards-compat, and

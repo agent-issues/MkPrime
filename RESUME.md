@@ -35,15 +35,15 @@ This session (2026-05-27, COLLECT mode):
   | 07203  | **0.5691** | 0.5729 | 0.5929 |
   | 07204  | — (OOM)  | — (OOM)| 0.5134 |
   | 07205  | — (OOM)  | — (OOM)| 0.4886 |
-  | 07206  | **0.3041** | 0.3344 | 0.2999 |
+  | 07206  | 0.3041 | 0.3344 | **0.2999** |
 
   `by_nt_9v` (data-aware 9v) has the lowest mean on 3 of 4 matrices where 9v
   variants converged; on 07206, t_kv ties (Δ=0.004). The 07203 margin over t_9v
   is not distinguishable (z = 0.92, even treating its 34 and 38 autocorrelated
   trees as independent). The table predates the tip-selection fix `c7a51ca1`,
   which cannot change it: in none of the six matrices does a reference-tree genus
-  have two tips. t_kv is uniformly the worst
-  model on the simpler matrices, but is the only signal we have for the
+  have two tips. t_kv has the
+  highest mean on 07200, 07202 and 07203, but is the only signal we have for the
   larger matrices (07204/07205) until the 9v OOM is resolved (would need
   128 G+ for those at 9v).
 
@@ -274,7 +274,7 @@ shrinkage buys almost nothing on CID. Saturation does the work.
 Items #2, #4, #5, #8 cleared. Remaining priorities: #3 (flip AI-callout
 to reviewed once the user has read the report); #7 (re-frame paper
 around regularisation-via-saturation, now informed by the M9 real-data
-result that `by_nt_9v` beats `t_kv` on every matrix where it converged);
+result that `by_nt_9v` has a lower mean than `t_kv` on 07200, 07202 and 07203);
 #9 (direct saturation test — mk_k40 with very tight TL prior pinning
 TL = 1.4); #6 (decide whether to resubmit syab07204/07205 9v jobs at
 128 G). #7 is the heaviest piece; #9 is the cleanest mechanism

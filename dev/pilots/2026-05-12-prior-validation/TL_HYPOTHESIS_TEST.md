@@ -55,7 +55,7 @@ Anchoring at k=2 with median n_tip=25 (47 branches) and TL=1.394 gives implied p
 | 24 | 1.375          | 1.200        |
 | 40 | 1.374          | 1.194        |
 
-At matched p, JC(k) predicts branch length falling slightly with k (k = 40 against k = 2: ratio 0.985). There is no inflation to explain, at about k/2 or otherwise. The empirical fall, ~14%, is much larger than the predicted ~1.4%.
+At matched p, JC(k) predicts branch length falling slightly with k (k = 40 against k = 2: ratio 0.986). There is no inflation to explain, at about k/2 or otherwise. The empirical fall, ~14%, is much larger than the predicted ~1.4%.
 
 ## Why is TL going DOWN with k?
 
@@ -65,7 +65,7 @@ For a matched per-branch substitution probability p, JC(k) gives T(k) = −((k�
 
 At arm level, higher mean TL mostly goes with worse mean CID:
 
-- mk (TL 1.394, CID 0.275) — worst CID, longest TL
+- mk (TL 1.394, CID 0.275) — worst CID and longest TL of the n = 260 arms
 - mk_k40 (TL 1.194, CID 0.239) — best CID, shortest TL
 
 Across these 9 arms the rank correlation of (mean TL, mean CID) is 0.90 (0.85 across all 12 arms in `analysis/redteam_tl_arm_summary.csv`). The relationship survives at the per-task level too (ρ = −0.37 for the k40 vs eg contrast, with the opposite sign convention).
