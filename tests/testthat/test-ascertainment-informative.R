@@ -380,7 +380,10 @@ test_that("Informative mass stays exact for hundreds of states (#664)", {
     n <- case[[1]]
     k <- case[[2]]
     for (t in c(0.01, 0.5, 50)) {
-      expect_equal(.StarKernel(n, k, t), .StarUninfNonconst(n, k, t),
+      expected <- .StarUninfNonconst(n, k, t)
+      if (expected < 1e-300) next  # too few significant bits to compare
+      # A ratio, as expect_equal() compares tiny values by absolute difference.
+      expect_equal(.StarKernel(n, k, t) / expected, 1,
                    tolerance = 1e-10,
                    info = sprintf("n = %d, k = %d, t = %g", n, k, t))
     }
@@ -391,8 +394,9 @@ test_that("Saturated resolved trees match the star tree (#664)", {
   tree <- Preorder(BalancedTree(200L))
   expect_equal(
     uninf_nonconst_prob_jc(tree$edge[, 1], tree$edge[, 2],
-                           rep(1000, nrow(tree$edge)), 200L, 200L, 1),
-    .StarUninfNonconst(200, 200, 1000),
+                           rep(1000, nrow(tree$edge)), 200L, 200L, 1) /
+      .StarUninfNonconst(200, 200, 1000),
+    1,
     tolerance = 1e-10
   )
 })
