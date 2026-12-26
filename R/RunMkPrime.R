@@ -4484,9 +4484,8 @@ RunMkPrime <- function(data, tree = NULL,
 #' Called automatically by [RunMkPrime()] when a checkpoint file exists
 #' and `overwrite = FALSE`.
 #'
-#' @param checkpointFile Path to the checkpoint RDS file.  To resume a copied
-#'   or moved checkpoint, keep its name and put its log and tree files beside
-#'   it.
+#' @param checkpointFile Path to the checkpoint RDS file; if it has been
+#'   copied or moved, its log and tree files must be beside it.
 #' @param data A `phyDat` or `MkPrimeData` object (must match original).
 #' @param model An `MkPrimeModel` object.  If `NULL` (the default),
 #'   the model stored in the checkpoint is used.  Otherwise, if it leaves
