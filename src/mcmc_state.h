@@ -647,7 +647,8 @@ void compute_per_kprime_log_lik(
     Rcpp::IntegerVector parent, Rcpp::IntegerVector child,
     Rcpp::NumericVector edgeLen,
     Rcpp::NumericVector acrvRates,
-    KprimeCharWeights& out);
+    KprimeCharWeights& out,
+    bool reuseCharLL = false);
 
 // ---------------------------------------------------------------------------
 // Marginal-k evaluator (v1: geometric arm only).
@@ -726,8 +727,8 @@ double cpp_log_likelihood_marginal(
 //   nor Tier 2 are invalidated by case 30 (mh_logit_p). The per-character
 //   `log P(u | p)` weights are recomputed on each p-move from scratch
 //   (cheap: nTrans × kMaxKprimeCand scalar ops, no pruning). The candidate
-//   support is p-dependent, so it is re-derived at the new p; a p that needs
-//   candidates the fill never evaluated forces a cold refill (#255).
+//   support is p-dependent, so it is re-derived at the new p; candidates that
+//   p needs and the fill never evaluated are pruned then (#255, #570).
 //
 // Invalidation rules (Tier 2 currently mirrors Tier 1):
 //   | Move                        | Tier 1 (charLL)  | Tier 2 (per-(node,k)) |

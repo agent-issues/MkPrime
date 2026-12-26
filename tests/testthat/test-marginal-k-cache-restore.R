@@ -134,3 +134,35 @@ test_that("a rejection restores the marginal_k cache it displaced (#570)", {
     expect_true(.IsWarm(chain))
   }
 })
+
+test_that("a p-move adds only the candidates its cache lacks (#570)", {
+  chain <- .RestoreChain(7L)
+  twin <- .RestoreChain(7L)
+  NCand <- function() get_marginal_cache_state(chain$statePtr)$charLLNCand
+  nPartial <- 0L
+  gap <- 0
+  for (i in 1:60) {
+    # Every tenth move starts the cache afresh, so that it can fall short again.
+    if (i %% 10L == 1L) {
+      invalidate_marginal_cache(chain$statePtr)
+      eval_full_loglik_cpp(chain$dataPtr, chain$statePtr)
+    }
+    held <- NCand()
+    invalidate_marginal_cache(twin$statePtr)
+    ok <- vapply(list(chain, twin), function(x) {
+      set.seed(5700L + i)
+      do_move_cpp(x$dataPtr, x$statePtr, 30L, 0L, 1.5, 5, 3L, 0)
+    }, logical(1))
+    expect_identical(ok[[1]], ok[[2]])
+    added <- NCand() - held
+    expect_gte(min(added), 0L)
+    nPartial <- nPartial + (any(added > 0L) && any(added == 0L))
+    invalidate_marginal_cache(twin$statePtr)
+    cold <- eval_full_loglik_cpp(twin$dataPtr, twin$statePtr)
+    warm <- eval_full_loglik_cpp(chain$dataPtr, chain$statePtr)
+    gap <- max(gap, abs(c(warm, get_state_log_lik(chain$statePtr)) - cold))
+  }
+  expect_lt(gap, 1e-8)
+  # Some moves pruned for a few characters while the cache served the others.
+  expect_gt(nPartial, 0L)
+})

@@ -4387,6 +4387,10 @@ static List pspr_proposal_impl(
 //
 // No RNG: caller's `state->kPrime` is read but not written; `state->gibbsWs`
 // is grown if needed (deterministic allocation).
+//
+// With reuseCharLL, the LLs that state->charLLCache holds are read from it and
+// only the rest are pruned. The caller vouches that they are those of the tree
+// and rates passed in.
 // ---------------------------------------------------------------------------
 
 void compute_per_kprime_log_lik(
@@ -4394,7 +4398,8 @@ void compute_per_kprime_log_lik(
     IntegerVector parent, IntegerVector child,
     NumericVector edgeLen,
     NumericVector acrvRates,
-    KprimeCharWeights& out) {
+    KprimeCharWeights& out,
+    bool reuseCharLL) {
   // MARGINAL-K-FREEZE-003 (Bug B): topology comes from the CALLER (parent,
   // child), NOT from state->parent/child. A topology-changing MH move
   // evaluates its proposal BEFORE committing, so state->parent still holds the
@@ -4624,8 +4629,8 @@ void compute_per_kprime_log_lik(
   // Progressive batched precomputation with early termination (M-155 + M-172)
   //
   // M-172: operates on unique tip-state patterns within each partition.
-  // siteLL[ai] is the likelihood for the ai-th active unique pattern; results
-  // are scattered to all characters sharing that pattern after each call.
+  // siteLL[ai] is the likelihood for the ai-th pattern pruned; results are
+  // scattered to all characters sharing that pattern after each call.
   for (int ko = 0; ko < kMaxKprimeCand && nActive > 0; ++ko) {
 
     for (int pi = 0; pi < (int)transParts.size(); ++pi) {
@@ -4698,23 +4703,33 @@ void compute_per_kprime_log_lik(
         if (nAct == 0) continue;
       }
 
-      // M-172: call pruning on unique-pattern matrix (nAct ≤ nUniq ≤ nChar).
-      // When all unique patterns are still active, use uniqueTipStates directly;
-      // otherwise build a sub-matrix of the still-active unique patterns.
+      // M-172: call pruning on unique-pattern matrix (nPrune ≤ nUniq ≤ nChar).
+      // When all unique patterns need pruning, use uniqueTipStates directly;
+      // otherwise build a sub-matrix of the active patterns that do.
       //
       // JC-COLLAPSE: when ko >= 2 and not Het, run the lumped-state kernel at
       // kEff = kObs + 1; pruning cost scales as kEff/k (~k/3 for typical
       // kObs=2). Het is deferred — JC lumpability holds only under equal
       // stationary frequencies within the lumped class.
       const bool useCollapse = (!useHet) && (ko >= 2);
-      int neededStride = nAct * (useCollapse ? (tp.kObs + 1) : k);
+      auto isCached = [&](int localPat) {
+        return reuseCharLL &&
+          ko < state->charLLNCand[pa.patTrans[localPat][0]];
+      };
+      std::vector<int> toPrune;
+      for (int localPat : pa.activePatterns)
+        if (!isCached(localPat)) toPrune.push_back(localPat);
+      const int nPrune = (int)toPrune.size();
+      int neededStride = nPrune * (useCollapse ? (tp.kObs + 1) : k);
       // The kernels keep nothing in the workspace between calls, so it grows
       // to the widest call made: nUniq × (kObs + 1) unless qHeterogeneity,
       // which cannot collapse, takes it further.
       if (!state->gibbsWs.fits(maxNode, neededStride))
         state->gibbsWs.allocate(maxNode, neededStride);
-      if (nAct == tp.nUniq) {
-        // All unique patterns active — use uniqueTipStates directly
+      if (nPrune == 0) {
+        // Every LL needed is cached
+      } else if (nPrune == tp.nUniq) {
+        // All unique patterns needed — use uniqueTipStates directly
         if (useHet) {
           gibbs_compute_het_bins(state->betaScale, k, nBC, hetBins);
           NumericVector rates = partRates;
@@ -4738,11 +4753,11 @@ void compute_per_kprime_log_lik(
             neededStride, siteLL.data());
         }
       } else {
-        // Build sub-matrix of active unique patterns
-        IntegerMatrix sub(nTip, nAct);
-        for (int ai = 0; ai < nAct; ++ai)
+        // Build sub-matrix of the patterns to prune
+        IntegerMatrix sub(nTip, nPrune);
+        for (int ai = 0; ai < nPrune; ++ai)
           for (int t = 0; t < nTip; ++t)
-            sub(t, ai) = part.uniqueTipStates(t, pa.activePatterns[ai]);
+            sub(t, ai) = part.uniqueTipStates(t, toPrune[ai]);
 
         if (useHet) {
           gibbs_compute_het_bins(state->betaScale, k, nBC, hetBins);
@@ -4768,7 +4783,7 @@ void compute_per_kprime_log_lik(
         }
       }
 
-      // M-172: scatter siteLL[ai] to all characters sharing the active pattern.
+      // M-172: scatter each LL to all characters sharing the active pattern.
       // Relabelling depends only on (k, kObs) — the same for all characters
       // sharing a pattern — so the LL is identical across the group and
       // termination can be decided from one representative.
@@ -4788,11 +4803,18 @@ void compute_per_kprime_log_lik(
       const double logPriorCeiling = isEmpGeom ? egLogPriorFrom[k] : logPrior_k;
 
       std::vector<int> stillActive;
+      int nRead = 0;
       for (int ai = 0; ai < nAct; ++ai) {
         int localPat = pa.activePatterns[ai];
-        double ll = siteLL[ai];
-        if (data->relabel && R_FINITE(ll))
-          ll += mk_prime_relabel_log(k, tp.kObs);
+        double ll;
+        if (isCached(localPat)) {
+          ll = state->charLLCache[
+            pa.patTrans[localPat][0] * kMaxKprimeCand + ko];
+        } else {
+          ll = siteLL[nRead++];
+          if (data->relabel && R_FINITE(ll))
+            ll += mk_prime_relabel_log(k, tp.kObs);
+        }
 
         // At beta = 0, 0 * -Inf is NaN, which the categorical draw would
         // pick by default (#383); the support is L > 0, as in mh_accept.
@@ -4834,8 +4856,8 @@ void compute_per_kprime_log_lik(
 // many leading candidates the cold sweep keeps at p. That support depends on
 // p, so a cache filled at one p cannot be summed over its stored length at
 // another: a lower p favours a tail the fill never evaluated (#255). Returns
-// -1 when the replay needs a candidate beyond the nRaw the fill evaluated;
-// the caller must then refill cold. Exits mirror the sweep in order: the
+// -1 when the replay needs a candidate beyond the nRaw the fill evaluated,
+// which the caller must then add. Exits mirror the sweep in order: the
 // ko >= 2 pre-filter before evaluation, then a non-finite LL or a weight
 // below the cutoff (candidate kept), then the cap koMax. Writes each kept
 // candidate's weight to w, if given.
@@ -4993,12 +5015,15 @@ double cpp_log_likelihood_marginal(
   // Cache fast-path: if the charLL cache is valid, skip the helper call
   // and recompute the per-char logSumExp against the current p-weights, over
   // the support the cold sweep would keep at this p. If any character needs
-  // a candidate the fill never evaluated, fall through to a cold refill.
-  bool useCache = fillCharLLCache && data.marginalK && state.charLLCacheReady &&
-                  (int)state.charLLNCand.size() == nTrans &&
-                  (int)state.charLLCache.size() ==
-                    nTrans * kMaxKprimeCand;
+  // a candidate the fill never evaluated, fall through to a sweep that prunes
+  // only the missing candidates.
+  const bool useCache =
+    fillCharLLCache && data.marginalK && state.charLLCacheReady &&
+    (int)state.charLLNCand.size() == nTrans &&
+    (int)state.charLLCache.size() == nTrans * kMaxKprimeCand;
 
+  // Whether the cache holds valid LLs but too few candidates at this p.
+  bool topUp = false;
   if (useCache) {
     double cachedLL = totalLL;
     for (int ti = 0; ti < nTrans; ++ti) {
@@ -5008,7 +5033,7 @@ double cpp_log_likelihood_marginal(
       const int nCand = marginal_support_at_p(
         &state.charLLCache[ti * kMaxKprimeCand], state.charLLNCand[ti], koMax,
         logP, log1mP, wBuf);
-      if (nCand < 0) { useCache = false; break; }
+      if (nCand < 0) { topUp = true; break; }
       double mx = R_NegInf;
       for (int c = 0; c < nCand; ++c)
         if (R_FINITE(wBuf[c]) && wBuf[c] > mx) mx = wBuf[c];
@@ -5021,7 +5046,7 @@ double cpp_log_likelihood_marginal(
       const double charLL = mx + std::log(s) + (kObs_ti - 2) * log1mP - logZA;
       if (R_FINITE(cachedLL)) cachedLL += charLL;
     }
-    if (useCache) return cachedLL - jointAsc();
+    if (!topUp) return cachedLL - jointAsc();
   }
 
   {
@@ -5046,7 +5071,7 @@ double cpp_log_likelihood_marginal(
     // parent/child so a proposed topology is evaluated, not state's old tree.)
     KprimeCharWeights kw;
     compute_per_kprime_log_lik(&data, &state, /*beta=*/1.0,
-                               parent, child, edgeLen, acrvRates, kw);
+                               parent, child, edgeLen, acrvRates, kw, topUp);
 
     // Allocate cache lazily on first marginal eval (skip entirely for scratch
     // evals, which never write the cache).
@@ -5065,7 +5090,8 @@ double cpp_log_likelihood_marginal(
       // MARGINAL-K-TRUNC-001 cap: candidate c has k = kObs_ti + c; keep only
       // k <= K. nEff <= 0 means kObs_ti > K (empty support) -> -Inf char.
       const int nEff = std::min(nCand, K - kObs_ti + 1);
-      if (fillCharLLCache) state.charLLNCand[ti] = (nEff > 0) ? nEff : 0;
+      const int nHeld = topUp ? state.charLLNCand[ti] : 0;
+      if (fillCharLLCache) state.charLLNCand[ti] = std::max(nHeld, nEff);
       double mx = R_NegInf;
       for (int c = 0; c < nCand; ++c) {
         double w = kw.charLogW[ti * kMaxKprimeCand + c];
@@ -5073,7 +5099,7 @@ double cpp_log_likelihood_marginal(
         // later K change or audit can re-derive; only c < nEff are summed).
         // Scratch evals (fillCharLLCache=false) skip the write but still need
         // mx, so the loop body otherwise runs unchanged.
-        if (fillCharLLCache) {
+        if (fillCharLLCache && c >= nHeld) {
           double rawLL = R_FINITE(w) ? (w - logPriorByU[c]) : R_NegInf;
           state.charLLCache[ti * kMaxKprimeCand + c] = rawLL;
         }

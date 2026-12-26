@@ -269,8 +269,7 @@ $u$ must match `rbeta(a+n, b+S+c_A)` in distribution.
    `state->logPrior = compute_log_prior`. On reject: leave `p`, `logLik` and
    `logPrior` untouched (the cache keeps any entry refill, made against the
    committed state). The new move id IS added to the entry/
-   reject carve-outs (the two `moveType != 30 && moveType != 35` guards in
-   `do_move_impl`, one on entry and one on the reject path) so
+   reject carve-outs (`keeps_char_ll()`, which `do_move_impl` consults) so
    that on *entry* a warm cache, filled at the current $p$ by the preceding
    move, is reused for the imputation — but on *accept* the move deliberately
    refills it cold. **Why cold and not warm** (see §6.7): the cached candidate *support*

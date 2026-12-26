@@ -5,8 +5,9 @@
 # The marginal-k evaluator caches per-character likelihoods in two tiers:
 #
 #   Tier 1 (Option A', shipped in PR-B): per-(transformational char, k-offset)
-#     raw log-likelihood. Invalidated by every move except case 30
-#     (mh_logit_p). Lives on McmcState::charLLCache.
+#     raw log-likelihood. Invalidated by every move that can change it, and
+#     restored on rejection (test-marginal-k-cache-restore.R). Lives on
+#     McmcState::charLLCache.
 #
 #   Tier 2 (Option A, FU-3 structural landing): per-(partition, node, k-offset)
 #     Felsenstein partial CLs. Invalidated under the same rules as Tier 1
@@ -255,9 +256,7 @@ test_that("marginal-k cache: NNI (case 5) refreshes the cache to new state", {
 #
 # Spot-checks a representative selection of non-p move types fire the
 # invalidation hook. (Not exhaustive — would need every move's accept path
-# to be exercised. The dispatcher's invalidation is unconditional on
-# moveType != 30, so accepting any one is sufficient to prove the hook
-# fires consistently across move types.)
+# to be exercised: test-marginal-k-cache-restore.R does that.)
 # ---------------------------------------------------------------------------
 
 test_that("marginal-k cache: branch-length move (case 4) refreshes correctly", {
