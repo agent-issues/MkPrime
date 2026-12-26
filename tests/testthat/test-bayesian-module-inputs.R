@@ -385,3 +385,85 @@ test_that("The app shows a stopped run", {
     expect_equal(nrow(posterior()$samples), 2L)
   })
 })
+
+
+# Messages the module raises
+.Notifications <- function(envir = parent.frame()) {
+  seen <- new.env()
+  seen$text <- character(0)
+  testthat::local_mocked_bindings(
+    showNotification = function(ui, ...) seen$text <- c(seen$text, ui),
+    .package = "shiny", .env = envir)
+  seen
+}
+
+
+test_that("A starting tree with other taxa keeps the previous run's signals", {
+  .SkipUnlessGui()
+  calls <- .FakeLauncher()
+  dir <- withr::local_tempdir()
+  file.create(file.path(dir, "mkp_done.signal"))
+  tree <- ape::read.tree(text = "((a,b),c,d);")
+
+  shiny::testServer(MkBayesianServer,
+    args = list(dataset = shiny::reactive(.GuiData()),
+                startTree = shiny::reactive(tree)),
+    expr = {
+      .RunInputs(session, dir)
+      expect_equal(rv$status, "idle")
+    }
+  )
+  expect_true(file.exists(file.path(dir, "mkp_done.signal")))
+  expect_equal(calls$n, 0L)
+})
+
+
+test_that("A host's req() in startTree stays silent", {
+  .SkipUnlessGui()
+  calls <- .FakeLauncher()
+  seen <- .Notifications()
+  dir <- withr::local_tempdir()
+
+  shiny::testServer(MkBayesianServer,
+    args = list(dataset = shiny::reactive(.GuiData()),
+                startTree = shiny::reactive(shiny::req(FALSE))),
+    expr = .RunInputs(session, dir)
+  )
+  expect_length(grep("Could not start", seen$text), 0L)
+  expect_equal(calls$n, 0L)
+})
+
+
+test_that("Reconnect says why a relative path is refused", {
+  .SkipUnlessGui()
+  seen <- .Notifications()
+  withr::local_options(MkPrime.guiBaseDir = NULL)
+
+  shiny::testServer(MkBayesianServer,
+    args = list(dataset = shiny::reactive(NULL)),
+    expr = session$setInputs(logDir = "results", reconnect = 1L)
+  )
+  expect_match(seen$text, "full path")
+})
+
+
+test_that("A job's rejection of character numbers is not resumed", {
+  expect_true(.IsDeterministicError(
+    "`neomorphic` indices must be between 1 and 20."))
+})
+
+
+test_that("An earlier run's result does not delay resuming a killed job", {
+  .SkipUnlessGui()
+  calls <- .FakeLauncher()
+  dir <- withr::local_tempdir()
+  .StoppedJob(dir, checkpoint = TRUE)
+  file.remove(file.path(dir, "mkp_done.signal"))
+  file.create(file.path(dir, "mkp_cancel.signal"))
+
+  shiny::testServer(MkBayesianServer,
+    args = list(dataset = shiny::reactive(NULL)),
+    expr = session$setInputs(logDir = dir, reconnect = 1L)
+  )
+  expect_equal(calls$n, 1L)
+})

@@ -520,15 +520,12 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
         return()
       }
 
-      tryCatch(
-        launchRun(dat),
-        shiny.silent.error = function(e) stop(e),
-        error = function(e) {
-          shiny::showNotification(
-            paste("Could not start the analysis:", conditionMessage(e)),
-            type = "error", duration = 10)
-        }
-      )
+      tryCatch(launchRun(dat), error = function(e) {
+        if (inherits(e, "shiny.silent.error")) stop(e)
+        shiny::showNotification(
+          paste("Could not start the analysis:", conditionMessage(e)),
+          type = "error", duration = 10)
+      })
     })
 
     # An error must leave any previous run's files as they were
@@ -785,8 +782,7 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
           shiny::showNotification(
             "Prior run is still stopping; it will be resumable once it exits.",
             type = "message")
-        } else if (haveCp &&
-                   (shown || !file.exists(file.path(job$logDir, "result.rds")))) {
+        } else if (haveCp && (shown || is.null(.MkDoneReason(job$logDir)))) {
           shiny::showNotification(
             "Prior run was cancelled \u2014 resuming from checkpoint.",
             type = "message")
