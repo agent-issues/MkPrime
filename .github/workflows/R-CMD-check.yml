@@ -17,9 +17,13 @@ on:
       - "!**R-CMD-check.yml"
       - "**.R[dD]ata"
       - "**.Rpro*"
-  # Deliberately unfiltered, as in ASan.yml: `changes` applies the `push`
-  # filter above, and `gate` reports on every pull request, so a PR touching
-  # no package files is not left waiting on checks that never start.
+      - "dev/**"
+      - "data-raw/**"
+      - "memcheck/**"
+      - ".githooks/**"
+  # Deliberately unfiltered, as in ASan.yml: `changes` filters the paths, and
+  # the gates report on every pull request, so a PR touching no package files
+  # is not left waiting on checks that never start.
   pull_request:
     branches: ["**"]
 
@@ -31,6 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.check.outputs.run }}
+      sanitise: ${{ steps.check.outputs.sanitise }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,6 +49,7 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "Event is ${{ github.event_name }} -> running R CMD check."
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "sanitise=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -51,24 +57,45 @@ jobs:
           head='${{ github.event.pull_request.head.sha }}'
           git fetch --no-tags origin "$base" >/dev/null 2>&1 || true
           # Three dots: diff against the merge base; see memcheck.yml.
-          changed=$(git diff --name-only "$base...$head")
+          # Without --no-renames, moving a package file into an ignored
+          # directory would list only its new path.
+          changed=$(git -c core.quotePath=false diff --no-renames --name-only \
+            "$base...$head")
           echo "Changed files:"
-          printf '  %s\n' $changed
+          sed 's/^/  /' <<< "$changed"
 
-          # Mirrors the `push` paths-ignore list, including its exception for
-          # this workflow's own file.
-          relevant=$(printf '%s\n' "$changed" |
-            grep -vE '^(Meta|docs)|\.git$|\.json$|\.md$|\.ya?ml$|\.R[dD]ata$|\.Rpro' || true)
-          if printf '%s\n' "$changed" | grep -q 'R-CMD-check\.yml$'; then
-            relevant="$relevant R-CMD-check.yml"
-          fi
-          if [ -n "$(printf '%s' "$relevant" | tr -d '[:space:]')" ]; then
-            echo "-> package files changed; running R CMD check."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "-> no package files changed; skipping R CMD check."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
+          # `run` starts the R CMD check matrix; `sanitise` calls valgrind and
+          # ASan, which then apply their own filters. A path not listed here
+          # starts both.
+          run=false
+          sanitise=false
+          while IFS= read -r path; do
+            case $path in
+              "") ;;
+              # Package contents, whatever the extension.
+              R/*|src/*|inst/*|man/*|data/*|tests/*|vignettes/*) run=true ;;
+              # Only the sanitisers read these.
+              memcheck/*|.github/memcheck-times.tsv) sanitise=true ;;
+              .github/workflows/memcheck.yml) sanitise=true ;;
+              .github/workflows/ASan.yml) sanitise=true ;;
+              # No check reads these.
+              dev/*|data-raw/*|docs/*|Meta/*|.githooks/*) ;;
+              .github/ISSUE_TEMPLATE/*|_pkgdown.yml) ;;
+              .github/workflows/claude.yml) ;;
+              .github/workflows/codemeta.yml) ;;
+              .github/workflows/ecology-extension.yml) ;;
+              .github/workflows/pkgdown.yml) ;;
+              .github/workflows/post-as-agent.yml) ;;
+              .github/workflows/post-discussion.yml) ;;
+              *.md|*.json|*.Rproj|*.RData|*.Rdata) ;;
+              *) run=true ;;
+            esac
+          done <<< "$changed"
+          if [ "$run" = true ]; then sanitise=true; fi
+
+          echo "-> R CMD check: $run; sanitisers: $sanitise"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sanitise=$sanitise" >> "$GITHUB_OUTPUT"
 
   # Waves, as in TreeSearch:
   #   sense-check -> ubuntu release (cheapest). No concurrency group, so a
@@ -356,7 +383,8 @@ jobs:
     needs: changes
     # mem-check's own pull_request trigger was limited to main; keep that.
     if: >-
-      needs.changes.outputs.run == 'true' && github.event_name == 'pull_request' &&
+      needs.changes.outputs.sanitise == 'true' &&
+      github.event_name == 'pull_request' &&
       contains(fromJSON('["main", "master"]'), github.base_ref)
     uses: ./.github/workflows/memcheck.yml
     # A called workflow's jobs may not exceed the caller's token; `report`
@@ -370,7 +398,8 @@ jobs:
 
   asan:
     needs: changes
-    if: needs.changes.outputs.run == 'true' && github.event_name == 'pull_request'
+    if: >-
+      needs.changes.outputs.sanitise == 'true' && github.event_name == 'pull_request'
     uses: ./.github/workflows/ASan.yml
     permissions:
       contents: read

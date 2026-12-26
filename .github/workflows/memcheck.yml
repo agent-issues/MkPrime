@@ -95,13 +95,24 @@ jobs:
           # base branch. Two dots would attribute every change made on
           # main since this branch forked to this pull request, firing
           # the sanitiser on PRs that touch no compiled code at all.
-          changed=$(git diff --name-only "$base...$head")
+          changed=$(git -c core.quotePath=false diff --no-renames --name-only \
+            "$base...$head")
           echo "Changed files:"
-          printf '  %s\n' $changed
+          sed 's/^/  /' <<< "$changed"
 
-          # The gate's own files are in the pattern so that editing the gate
+          # The gate's own files are listed so that editing the gate
           # exercises it on the PR.
-          if printf '%s\n' "$changed" | grep -qE '^(src/|inst/include/|memcheck/|\.github/workflows/(memcheck|R-CMD-check)\.yml$|\.github/memcheck-times\.tsv$)'; then
+          run=false
+          while IFS= read -r path; do
+            case $path in
+              src/*|inst/include/*|memcheck/*) run=true ;;
+              .github/memcheck-times.tsv) run=true ;;
+              .github/workflows/memcheck.yml) run=true ;;
+              .github/workflows/R-CMD-check.yml) run=true ;;
+            esac
+          done <<< "$changed"
+
+          if [ "$run" = true ]; then
             echo "-> compiled code changed; running valgrind."
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
@@ -261,7 +272,6 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           dependencies: ${{ matrix.config.test == 'vignettes' && '"soft"' || '"hard"' }}
-          extra-packages: ${{ matrix.config.test == 'examples' && 'devtools' || '' }}
           needs: memcheck
 
       - name: Reinstall ASan-linked packages from source
@@ -295,15 +305,12 @@ jobs:
       - name: valgrind - memcheck examples
         if: matrix.config.test == 'examples'
         run: |
-          R -d "$VALGRIND --track-origins=yes" --vanilla -e "devtools::run_examples()"
-
-      - uses: r-lib/actions/setup-pandoc@v2
-        if: matrix.config.test == 'vignettes'
+          R -d "$VALGRIND --track-origins=yes" --vanilla -f memcheck/examples.R
 
       - name: valgrind - memcheck vignettes
         if: matrix.config.test == 'vignettes'
         run: |
-          R -d "$VALGRIND" --vanilla -e "tools::buildVignettes(dir = '.')"
+          R -d "$VALGRIND" --vanilla -f memcheck/vignette-code.R
 
   report:
     # A full-suite failure after merge blocks nothing, so make it visible:
