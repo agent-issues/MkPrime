@@ -257,6 +257,7 @@ RunMkPrime <- function(data, tree = NULL,
   }
   nEdge <- nrow(tree$edge)
   tipLabels <- rownames(mkd$matrix)
+  if (!is.null(mcmc$treeFile)) .WrittenLabels(tipLabels)
 
   hasNeo <- any(mkd$type == "neomorphic")
   transIdx <- which(mkd$type == "transformational")
@@ -5004,7 +5005,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
 
 # A run's trees as its tree file holds them, numbered as the chain state is.
 .ReadRunTrees <- function(treeFile, tipLabels) {
-  lapply(.ReadTreeFile(treeFile), function(tr) {
+  lapply(.ReadTreeFile(treeFile, tipLabels), function(tr) {
     TreeTools::Preorder(TreeTools::RenumberTips(tr, tipLabels))
   })
 }
