@@ -27,6 +27,28 @@ test_that("spr holds the prior at beta = 0", {
   expect_true(all(p > 1e-4), info = paste(signif(p, 2), collapse = ", "))
 })
 
+# Under Q-heterogeneity and marginal_k, SPR takes its full-evaluation path,
+# which has its own Hastings term: zeroing it gives KS p < 1e-70 (#672).
+test_that("spr under Q-heterogeneity holds the prior at beta = 0", {
+  skip_under_memcheck()
+  set.seed(6720L)
+  p <- .PriorInvarianceP(
+    moveType = 6L, nMove = 25L, nReps = 500L, rooted = TRUE,
+    model = MkPrimeModel(qHeterogeneity = TRUE, expSteps = 1)
+  )
+  expect_true(all(p > 1e-4), info = paste(signif(p, 2), collapse = ", "))
+})
+
+test_that("spr under marginal_k holds the prior at beta = 0", {
+  skip_under_memcheck()
+  set.seed(6721L)
+  model <- MkPrimeModel(kPrimePrior = "geometric",
+                        likelihoodMode = "marginal_k", expSteps = 1)
+  p <- .PriorInvarianceP(moveType = 6L, nMove = 25L, nReps = 500L,
+                         rooted = TRUE, model = model)
+  expect_true(all(p > 1e-4), info = paste(signif(p, 2), collapse = ", "))
+})
+
 test_that("dirichlet_branch holds the prior at beta = 0", {
   skip_under_memcheck()
   set.seed(3243L)

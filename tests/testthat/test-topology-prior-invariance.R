@@ -26,3 +26,20 @@ test_that("pspr holds the prior at beta = 0", {
                          rooted = TRUE)
   expect_true(all(p > 1e-4), info = paste(signif(p, 2), collapse = ", "))
 })
+
+# pSPR draws its target with parsimony weights, whose normaliser differs
+# between the forward and reverse candidate sets.  Few or conflicting
+# characters leave the weights nearly equal and the ratio near 1; sixty that
+# agree on t1 + t2 make it matter: without it, the split's p < 1e-20 (#671).
+test_that("pspr holds the prior when the characters agree on a split", {
+  skip_under_memcheck()
+  set.seed(6710L)
+  mat <- matrix(rep(c(1, 1, 0, 0, 0, 0), 60L), nrow = 6L,
+                dimnames = list(paste0("t", 1:6), NULL))
+  p <- .PriorInvarianceP(
+    moveType = 20L, nMove = 40L, nReps = 400L, rooted = TRUE,
+    model = MkPrimeModel(expSteps = 1),
+    mkd = MkPrimeData(TreeTools::MatrixToPhyDat(mat)), cherry = c("t1", "t2")
+  )
+  expect_true(all(p > 1e-4), info = paste(signif(p, 2), collapse = ", "))
+})

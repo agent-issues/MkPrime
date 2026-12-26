@@ -411,22 +411,25 @@ test_that("a new k' cap rebuilds the cached joint table", {
   statePtr
 }
 
-# Posterior mean of x on a grid, with and without J.
-.GridMeans <- function(ch, Set, x, logJacobian = 0) {
+# Mean of x on a grid under the posterior heated to `beta`, with and without
+# J, and under the cold posterior.
+.GridMeans <- function(ch, Set, x, logJacobian = 0, beta = 1) {
   scores <- vapply(x, function(xi) {
     statePtr <- .StartSparse(ch, Set(ch$state, xi))
     st <- get_mcmc_state(statePtr)
-    c(eval_log_prior_cpp(ch$data, statePtr) +
-        eval_full_loglik_cpp(ch$data, statePtr),
+    c(eval_log_prior_cpp(ch$data, statePtr),
+      eval_full_loglik_cpp(ch$data, statePtr),
       joint_asc_at_cpp(ch$data, statePtr, st$edge[, 1], st$edge[, 2],
                        st$treeLength * st$relBrLengths))
-  }, double(2))
-  logPost <- scores[1, ] + logJacobian
+  }, double(3))
+  logPrior <- scores[1, ] + logJacobian
+  logPost <- logPrior + beta * scores[2, ]
   Mean <- function(logW) {
     w <- exp(logW - max(logW))
     sum(x * w) / sum(w)
   }
-  c(joint = Mean(logPost), ignored = Mean(logPost + scores[2, ]))
+  c(joint = Mean(logPost), ignored = Mean(logPost + beta * scores[3, ]),
+    cold = Mean(logPrior + scores[2, ]))
 }
 
 test_that("mh_logit_p weighs the joint ascertainment term", {
@@ -448,9 +451,8 @@ test_that("mh_logit_p weighs the joint ascertainment term", {
   expect_lt(abs(mean(p) - expected[["joint"]]), 0.0015)
 })
 
-test_that("slice_kprime_r weighs the joint ascertainment term", {
-  skip_on_cran()
-  skip_under_memcheck()
+# Mean of r = log(alpha / beta) sampled by the slice move, and its targets.
+.SliceRMeans <- function(seed, beta = 1) {
   ch <- .SparseChain("beta_geometric")
   total <- ch$state$kprime_alpha + ch$state$kprime_beta
   r <- seq(-6, 6, by = 0.01)
@@ -458,17 +460,34 @@ test_that("slice_kprime_r weighs the joint ascertainment term", {
     st$kprime_alpha <- total * plogis(r)
     st$kprime_beta <- total * plogis(-r)
     st
-  }, r, logJacobian = log(plogis(r)) + log(plogis(-r)))
+  }, r, logJacobian = log(plogis(r)) + log(plogis(-r)), beta = beta)
   statePtr <- .StartSparse(ch, ch$state)
-  set.seed(11)
+  set.seed(seed)
   draws <- vapply(seq_len(6000L), function(i) {
-    do_move_cpp(ch$data, statePtr, 29L, 1L, 0.5, 0.5, 1L, 1)
+    do_move_cpp(ch$data, statePtr, 29L, 1L, 0.5, 0.5, 1L, beta)
     st <- get_mcmc_state(statePtr)
     log(st$kprimeAlpha / st$kprimeBeta)
   }, double(1))[-seq_len(200L)]
+  # Return:
+  c(expected, sampled = mean(draws))
+}
+
+test_that("slice_kprime_r weighs the joint ascertainment term", {
+  skip_on_cran()
+  skip_under_memcheck()
+  r <- .SliceRMeans(11)
   # Monte Carlo error is 0.004; dropping J shifts the mean by 0.09.
-  expect_gt(abs(expected[["ignored"]] - expected[["joint"]]), 0.06)
-  expect_lt(abs(mean(draws) - expected[["joint"]]), 0.02)
+  expect_gt(abs(r[["ignored"]] - r[["joint"]]), 0.06)
+  expect_lt(abs(r[["sampled"]] - r[["joint"]]), 0.02)
+})
+
+test_that("slice_kprime_r heats the joint ascertainment term", {
+  skip_on_cran()
+  skip_under_memcheck()
+  r <- .SliceRMeans(610, beta = 0.4)
+  # Leaving J unheated shifts the mean by 0.054, to its cold value.
+  expect_gt(abs(r[["cold"]] - r[["joint"]]), 0.04)
+  expect_lt(abs(r[["sampled"]] - r[["joint"]]), 0.02)
 })
 
 test_that("a transformational partition holds one kObs", {

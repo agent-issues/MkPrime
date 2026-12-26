@@ -8,12 +8,13 @@
 #
 # Giving every edge the same length makes the reachable state space finite --
 # the move only permutes slot contents, so one shared length value is a fixed
-# point -- and the target is then exp(logLik) normalised over the states the
-# chain visits, every state carrying the same exchangeable Dirichlet prior.
+# point -- and the target is then exp(beta * logLik) normalised over the
+# states the chain visits, every state carrying the same exchangeable
+# Dirichlet prior.
 
 
 .SwapChain <- function(nTip = 5L, nIter = 60000L, seed = 7L, rooted = FALSE,
-                       sparse = FALSE) {
+                       sparse = FALSE, beta = 1) {
   set.seed(seed)
   tree <- TreeTools::Preorder(ape::rtree(nTip, rooted = rooted))
   tree$edge.length <- rep(1 / nrow(tree$edge), nrow(tree$edge))
@@ -35,7 +36,7 @@
   keys <- character(nIter)
   lls  <- numeric(nIter)
   for (i in seq_len(nIter)) {
-    do_move_cpp(dataPtr, statePtr, 11L, 0L, 0.5, 0.5, 1L, 1.0)
+    do_move_cpp(dataPtr, statePtr, 11L, 0L, 0.5, 0.5, 1L, beta)
     st <- get_mcmc_state(statePtr)
     keys[i] <- paste(st$edge, collapse = ",")
     lls[i]  <- st$logLik
@@ -43,7 +44,7 @@
 
   tab <- table(keys)
   uk  <- names(tab)
-  tgt <- exp(lls[match(uk, keys)] - max(lls))
+  tgt <- exp(beta * (lls[match(uk, keys)] - max(lls)))
   st <- get_mcmc_state(statePtr)
   J <- vapply(uk, function(key) {
     edge <- matrix(as.integer(strsplit(key, ",")[[1]]), ncol = 2L)
@@ -80,6 +81,25 @@ test_that("gibbs_subtree_swap weighs the joint ascertainment term", {
   # variation of 0.3 from the target here.
   expect_gt(diff(range(chain$J)), 2)
   expect_lt(sum(abs(chain$empirical - chain$target)) / 2, 0.08)
+})
+
+
+# Beta enters the selection weights, the accept step and, for sparse
+# characters, the joint ascertainment term separately, so both kinds of data
+# are needed (#610).  Total variation is 0.02-0.03 over seeds; ignoring beta
+# throughout, or in the joint term alone, gives 0.26 and 0.18 at this seed.
+test_that("gibbs_subtree_swap samples its heated target", {
+  skip_under_memcheck()
+  chain <- .SwapChain(nIter = 30000L, beta = 0.4)
+  expect_gt(length(chain$target), 20L)
+  expect_lt(sum(abs(chain$empirical - chain$target)) / 2, 0.06)
+})
+
+test_that("gibbs_subtree_swap heats the joint ascertainment term", {
+  skip_under_memcheck()
+  chain <- .SwapChain(nIter = 30000L, sparse = TRUE, beta = 0.4)
+  expect_gt(length(chain$target), 20L)
+  expect_lt(sum(abs(chain$empirical - chain$target)) / 2, 0.06)
 })
 
 

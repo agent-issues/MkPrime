@@ -4,21 +4,21 @@
 # the enumerated conditional is valid with no burn-in or mixing assumption.
 #
 # The conditional is enumerated over the candidates the sweep itself considers
-# (kprime_sweep_candidates), which stop where the weight falls below a
-# negligible fraction of the maximum: far short of any fixed cap on the k'
-# range, so the test does not depend on where that cap sits.
+# (kprime_sweep_candidates).  Under the default prior these stop where the
+# weight falls below a negligible fraction of the maximum, far short of the cap
+# on k'; the heavier beta-geometric tail runs to the cap, which the prior
+# shares.
 #
 # Sampling from the square root of the conditional (a flattened draw) gives
 # chi-squared ~ 14000 on ~60 df.
 
-test_that("gibbs_kprime_sweep draws from the k' full conditional", {
-  set.seed(153L)
+.ExpectConditionalDraws <- function(model, states) {
   nTip <- 8L
   tree <- Preorder(ape::rtree(nTip, rooted = FALSE))
-  mat <- matrix(sample(0:2, nTip * 12L, replace = TRUE), nrow = nTip,
+  mat <- matrix(sample(states, nTip * 12L, replace = TRUE), nrow = nTip,
                 dimnames = list(tree$tip.label, NULL))
   mkd <- suppressWarnings(MkPrimeData(MatrixToPhyDat(mat)))
-  chain <- .PartitionedChain(tree, mkd)
+  chain <- .PartitionedChain(tree, mkd, model)
   st <- get_mcmc_state(chain$statePtr)
   edgeLen <- st$treeLength * st$relBrLengths
   kObs <- mkd$kObs
@@ -26,7 +26,7 @@ test_that("gibbs_kprime_sweep draws from the k' full conditional", {
 
   # The k' prior does not involve the class parameters, so a legacy state
   # supplies it.
-  model <- MkPrime:::.FinalizeModel(MkPrimeModel(), tree, mkd)
+  model <- MkPrime:::.FinalizeModel(model, tree, mkd)
   legacyData <- MkPrime:::.InitMcmcData(mkd, model)
   legacyState <- MkPrime:::.InitState(tree, mkd, model)
   Conditional <- function(i) {
@@ -59,9 +59,10 @@ test_that("gibbs_kprime_sweep draws from the k' full conditional", {
                       draws[i, ] < kObs[[i]] + nCand[[i]]))
     observed <- tabulate(draws[i, ] - kObs[[i]] + 1L, nCand[[i]])
     expected <- Conditional(i) * nDraw
-    # Pool the sparse tail into one bin of expectation >= 5.
+    # Pool every bin past the last of expectation >= 5, however long the tail,
+    # into one that also reaches 5.
     tailSum <- rev(cumsum(rev(expected)))
-    m <- max(which(tailSum >= 5))
+    m <- min(max(which(tailSum >= 5)), max(which(expected >= 5)) + 1L)
     obsBins <- c(observed[seq_len(m - 1L)], sum(observed[m:nCand[[i]]]))
     expBins <- c(expected[seq_len(m - 1L)], tailSum[[m]])
     chiSq <- chiSq + sum((obsBins - expBins)^2 / expBins)
@@ -69,4 +70,20 @@ test_that("gibbs_kprime_sweep draws from the k' full conditional", {
   }
   expect_gt(pchisq(chiSq, df, lower.tail = FALSE), 1e-4,
             label = sprintf("chi-squared %.1f on %d df", chiSq, df))
+  # Return:
+  invisible(kObs)
+}
+
+test_that("gibbs_kprime_sweep draws from the k' full conditional", {
+  set.seed(153L)
+  .ExpectConditionalDraws(MkPrimeModel(), 0:2)
+})
+
+# The beta-geometric prior is tabulated from k' = 2 but the sweep counts up
+# from kObs, so an offset error shows only where kObs > 2 (#635).
+test_that("gibbs_kprime_sweep offsets the beta-geometric prior by kObs", {
+  set.seed(635L)
+  kObs <- .ExpectConditionalDraws(
+    MkPrimeModel(kPrimePrior = "beta_geometric"), 0:4)
+  expect_gt(max(kObs), 3L)
 })
