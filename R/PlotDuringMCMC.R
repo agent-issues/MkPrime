@@ -9,7 +9,7 @@
 .tracePlotEnv$lastIter <- 0L
 .tracePlotEnv$warmupLogPost <- NULL  # list of numeric vectors (one per run)
 .tracePlotEnv$warmupIter    <- NULL  # integer vector of warmup iters
-.tracePlotEnv$jobStart      <- NULL  # `proc.time()` at which the job began
+.tracePlotEnv$lastCall      <- NULL  # `proc.time()` of the previous call
 
 #' Reset the ESS history used by [MkpTracePlot()]
 #'
@@ -133,11 +133,11 @@ MkpTracePlot <- function(info) {
     identical(info$phase, "Warmup") ||
     identical(info$phase, "Tuning")
   newRunDetected <- info$iter <= .tracePlotEnv$lastIter
-  # A later job may first report at a higher iteration, so also compare start
-  # times, allowing for delay between measuring `elapsed` and drawing
-  jobStart <- proc.time()[["elapsed"]] - info$elapsed
-  newJob <- isTRUE(jobStart > .tracePlotEnv$jobStart + 5)
-  .tracePlotEnv$jobStart <- jobStart
+  # A later job may first report at a higher iteration, but it began after the
+  # previous call
+  now <- proc.time()[["elapsed"]]
+  newJob <- isTRUE(now - info$elapsed > .tracePlotEnv$lastCall)
+  .tracePlotEnv$lastCall <- now
   if (inNonSample || newRunDetected || newJob) {
     .ResetEssHistory()
   }
@@ -694,8 +694,7 @@ MkpWatchLog <- function(logFiles,
     if (all(is.na(iters))) seq_len(nrow(m)) else iters
   })
   allIters <- unlist(xList)
-  if (length(allIters) == 0L) return(invisible(NULL))
-  xlim <- range(allIters, na.rm = TRUE)
+  xlim <- if (length(allIters)) range(allIters, na.rm = TRUE) else c(0, 0)
   lastIter <- xlim[[2]]
 
   for (param in params) {

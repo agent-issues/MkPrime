@@ -258,17 +258,20 @@ AutoBurnin <- function(posterior,
   # per run, so a run's own values take precedence over the job's.
   thin     <- posterior[["thin"]] %||% posterior$mcmc$thin %||% 1L
   treeThin <- posterior[["treeThin"]] %||% thin
-  # Rows per tree before thin adapted: `mcmc` keeps the starting values
-  startEvery <- posterior$mcmc$treeThin / posterior$mcmc$thin
   TreeBurnin <- function(samples, nTree, run = NULL) {
     runThin     <- run[["thin"]] %||% thin
     runTreeThin <- run[["treeThin"]] %||% treeThin
     treeEvery   <- max(1L, as.integer(runTreeThin / runThin))
     # Logged samples are named by iteration, which dates the change of thin
     iters <- suppressWarnings(as.numeric(rownames(samples)))
+    startThin     <- posterior$mcmc[["thin"]]
+    startTreeThin <- posterior$mcmc[["treeThin"]]
+    startEvery <- if (is.numeric(startThin) && is.numeric(startTreeThin)) {
+      startTreeThin / startThin
+    }
     if (length(iters) && length(startEvery) == 1L && startEvery != treeEvery) {
       row <- seq_along(iters)
-      atStart <- cumprod(iters == iters[[1]] + (row - 1) * posterior$mcmc$thin)
+      atStart <- cumprod(iters == iters[[1]] + (row - 1) * startThin)
       Dated <- function(s) row %% ifelse(row <= s, startEvery, treeEvery) == 0
       treeRow <- Dated(sum(atStart))
       # The first row at the new thin may also follow on at the old

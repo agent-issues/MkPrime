@@ -51,7 +51,7 @@ test_that("A later job does not inherit the warmup trace (#605)", {
   Reset <- function() {
     MkPrime:::.ResetWarmupHistory()
     env$lastIter <- 0L
-    env$jobStart <- NULL
+    env$lastCall <- NULL
   }
   Reset()
   withr::defer(Reset())
@@ -64,8 +64,9 @@ test_that("A later job does not inherit the warmup trace (#605)", {
     ))
   }
   Warmup(100L, 100)
-  Warmup(150L, 100.1)
+  Warmup(150L, 1000)
   expect_equal(env$warmupIter, c(100L, 150L))
+  env$lastCall <- env$lastCall - 10
   Warmup(200L, 1)
   expect_equal(env$warmupIter, 200L)
 })
@@ -85,9 +86,11 @@ test_that("Log watcher skips a run with a header-only log (#668)", {
   files <- c(withr::local_tempfile(), withr::local_tempfile())
   writeLines("Sample\ttree_length", files[[1]])
   writeLines(c("Sample\ttree_length", "10\t1", "20\t2"), files[[2]])
-  expect_no_error(
-    MkPrime:::.MkpWatchLogImpl(files, 0, NULL, 2000L, NULL, maxUpdates = 1L)
-  )
+  for (f in list(files, files[[1]])) {
+    expect_no_error(
+      MkPrime:::.MkpWatchLogImpl(f, 0, NULL, 2000L, NULL, maxUpdates = 1L)
+    )
+  }
 })
 
 test_that("graphics::axis is imported (#682)", {
@@ -126,6 +129,13 @@ test_that("Tree burn-in follows thinning that changed mid-run (#584)", {
     )
     kept <- MkPrime:::.PostBurninData(posterior, bi)$trees
     expect_equal(as.integer(unlist(kept)), treeRows[treeRows > bi])
+
+    run <- posterior[c("samples", "trees", "thin", "treeThin")]
+    both <- list(samples = rbind(samples, samples), mcmc = posterior$mcmc,
+                 nRuns = 2L, per_run = list(run, run))
+    for (r in MkPrime:::.PostBurninData(both, bi)$per_run) {
+      expect_equal(as.integer(unlist(r$trees)), treeRows[treeRows > bi])
+    }
   }
   for (bi in c(20L, 50L, 88L, 200L)) {
     # Thin grows, so trees become denser in rows
@@ -162,7 +172,7 @@ test_that("A later job does not inherit the ESS history (#605)", {
   Reset <- function() {
     MkPrime:::.ResetEssHistory()
     env$lastIter <- 0L
-    env$jobStart <- NULL
+    env$lastCall <- NULL
   }
   Reset()
   withr::defer(Reset())
@@ -174,6 +184,7 @@ test_that("A later job does not inherit the ESS history (#605)", {
     ))
   }
   Sampling(1000L, 100)
+  env$lastCall <- env$lastCall - 10
   Sampling(3000L, 1)
   expect_equal(env$iterHistory, 3000L)
 })
