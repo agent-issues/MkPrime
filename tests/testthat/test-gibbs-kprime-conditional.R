@@ -11,14 +11,13 @@
 # Sampling from the square root of the conditional (a flattened draw) gives
 # chi-squared ~ 14000 on ~60 df.
 
-test_that("gibbs_kprime_sweep draws from the k' full conditional", {
-  set.seed(153L)
+.ExpectConditionalDraws <- function(model, states) {
   nTip <- 8L
   tree <- Preorder(ape::rtree(nTip, rooted = FALSE))
-  mat <- matrix(sample(0:2, nTip * 12L, replace = TRUE), nrow = nTip,
+  mat <- matrix(sample(states, nTip * 12L, replace = TRUE), nrow = nTip,
                 dimnames = list(tree$tip.label, NULL))
   mkd <- suppressWarnings(MkPrimeData(MatrixToPhyDat(mat)))
-  chain <- .PartitionedChain(tree, mkd)
+  chain <- .PartitionedChain(tree, mkd, model)
   st <- get_mcmc_state(chain$statePtr)
   edgeLen <- st$treeLength * st$relBrLengths
   kObs <- mkd$kObs
@@ -26,7 +25,7 @@ test_that("gibbs_kprime_sweep draws from the k' full conditional", {
 
   # The k' prior does not involve the class parameters, so a legacy state
   # supplies it.
-  model <- MkPrime:::.FinalizeModel(MkPrimeModel(), tree, mkd)
+  model <- MkPrime:::.FinalizeModel(model, tree, mkd)
   legacyData <- MkPrime:::.InitMcmcData(mkd, model)
   legacyState <- MkPrime:::.InitState(tree, mkd, model)
   Conditional <- function(i) {
@@ -69,4 +68,20 @@ test_that("gibbs_kprime_sweep draws from the k' full conditional", {
   }
   expect_gt(pchisq(chiSq, df, lower.tail = FALSE), 1e-4,
             label = sprintf("chi-squared %.1f on %d df", chiSq, df))
+  # Return:
+  invisible(kObs)
+}
+
+test_that("gibbs_kprime_sweep draws from the k' full conditional", {
+  set.seed(153L)
+  .ExpectConditionalDraws(MkPrimeModel(), 0:2)
+})
+
+# The beta-geometric prior is tabulated from k' = 2 but the sweep counts up
+# from kObs, so an offset error shows only where kObs > 2 (#635).
+test_that("gibbs_kprime_sweep offsets the beta-geometric prior by kObs", {
+  set.seed(635L)
+  kObs <- .ExpectConditionalDraws(
+    MkPrimeModel(kPrimePrior = "beta_geometric"), 0:4)
+  expect_gt(max(kObs), 3L)
 })

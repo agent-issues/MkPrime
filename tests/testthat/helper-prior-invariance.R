@@ -42,17 +42,40 @@
     sum(tabulate(edge[edge[, 2] <= nTip, 1], 2L * nTip) == 2L))
 }
 
+# Does some edge, whichever side holds the storage root, separate `tips` from
+# the rest?
+.HasSplit <- function(edge, tips) {
+  nTip <- min(edge[, 1]) - 1L
+  others <- setdiff(seq_len(nTip), tips)
+  for (node in edge[, 2]) {
+    while (any(node > nTip)) {
+      node <- c(node[node <= nTip], edge[edge[, 1] %in% node, 2])
+    }
+    if (setequal(node, tips) || setequal(node, others)) return(TRUE)
+  }
+  # Return:
+  FALSE
+}
+
 # p-values comparing .PriorStats after `nMove` applications of `moveType` at
 # beta = 0 with ten times as many direct draws: KS for the four continuous
 # statistics, chi-squared for the two discrete ones.  `intWalkWindow` is the
 # block size K of the Dirichlet moves 23 and 24.
+#
+# `mkd` replaces the default random characters; its tips must be t1, t2, ...
+# `cherry` names two tips; a seventh, exact binomial p-value then tests how
+# often they form a split of the unrooted tree: 1 / (2 nTip - 5) in the prior.
 .PriorInvarianceP <- function(moveType, nMove, nReps, nTip = 6L,
-                              rooted = FALSE, intWalkWindow = 1L) {
+                              rooted = FALSE, intWalkWindow = 1L,
+                              model = MkPrimeModel(), mkd = NULL,
+                              cherry = NULL) {
   tipLabel <- paste0("t", seq_len(nTip))
-  mat <- matrix(sample(0:1, nTip * 4L, replace = TRUE), nrow = nTip,
-                dimnames = list(tipLabel, NULL))
-  mkd <- suppressWarnings(MkPrimeData(TreeTools::MatrixToPhyDat(mat)))
-  model <- MkPrimeModel()
+  if (is.null(mkd)) {
+    mat <- matrix(sample(0:1, nTip * 4L, replace = TRUE), nrow = nTip,
+                  dimnames = list(tipLabel, NULL))
+    mkd <- suppressWarnings(MkPrimeData(TreeTools::MatrixToPhyDat(mat)))
+  }
+  testCherry <- !is.null(cherry)
 
   sampled <- t(vapply(seq_len(nReps), function(r) {
     tree <- .PriorDraw(tipLabel, rooted)
@@ -68,8 +91,9 @@
       )
     }
     st <- get_mcmc_state(statePtr)
-    .PriorStats(st$edge, st$relBrLengths)
-  }, numeric(6L)))
+    c(.PriorStats(st$edge, st$relBrLengths),
+      if (testCherry) .HasSplit(st$edge, match(cherry, tipLabel)))
+  }, numeric(6L + testCherry)))
 
   reference <- t(vapply(seq_len(nReps * 10L), function(i) {
     tree <- .PriorDraw(tipLabel, rooted)
@@ -84,6 +108,9 @@
       if (length(lev) < 2L) return(1)
       chisq.test(rbind(table(factor(sampled[, j], lev)),
                        table(factor(reference[, j], lev))))$p.value
-    }, numeric(1))
+    }, numeric(1)),
+    if (testCherry) {
+      binom.test(sum(sampled[, 7L]), nReps, 1 / (2 * nTip - 5))$p.value
+    }
   )
 }
