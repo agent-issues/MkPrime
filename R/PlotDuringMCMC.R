@@ -133,14 +133,14 @@ MkpTracePlot <- function(info) {
     identical(info$phase, "Warmup") ||
     identical(info$phase, "Tuning")
   newRunDetected <- info$iter <= .tracePlotEnv$lastIter
-  if (inNonSample || newRunDetected) {
-    .ResetEssHistory()
-  }
   # A later job may first report at a higher iteration, so also compare start
   # times, allowing for delay between measuring `elapsed` and drawing
   jobStart <- proc.time()[["elapsed"]] - info$elapsed
   newJob <- isTRUE(jobStart > .tracePlotEnv$jobStart + 5)
   .tracePlotEnv$jobStart <- jobStart
+  if (inNonSample || newRunDetected || newJob) {
+    .ResetEssHistory()
+  }
   # Warmup trace accumulates across callbacks; only reset on new run
   if (newRunDetected || newJob) {
     .ResetWarmupHistory()
@@ -733,7 +733,7 @@ MkpWatchLog <- function(logFiles,
   # Overall title
   mtext(
     sprintf("iter %s  |  %d sample%s  |  %s",
-            format(lastIter, big.mark = ","),
+            format(lastIter, big.mark = ",", scientific = FALSE),
             totalSamples,
             if (totalSamples == 1L) "" else "s",
             format(Sys.time(), "%H:%M:%S")),

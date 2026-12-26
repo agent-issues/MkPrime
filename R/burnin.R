@@ -29,7 +29,6 @@ SetBurnin <- function(posterior, burnin) {
   if (burnin < 1) {
     burnin <- floor(burnin * nPerRun)
   }
-  burnin <- as.integer(burnin)
 
   if (nPerRun == 0L) {
     cli::cli_warn(c(
@@ -46,7 +45,7 @@ SetBurnin <- function(posterior, burnin) {
     )
   }
 
-  posterior$burnin <- burnin
+  posterior$burnin <- as.integer(burnin)
   posterior
 }
 
@@ -270,8 +269,13 @@ AutoBurnin <- function(posterior,
     if (length(iters) && length(startEvery) == 1L && startEvery != treeEvery) {
       row <- seq_along(iters)
       atStart <- cumprod(iters == iters[[1]] + (row - 1) * posterior$mcmc$thin)
-      treeRow <- row %% ifelse(atStart == 1, startEvery, treeEvery) == 0
-      if (isTRUE(sum(treeRow) == nTree)) {
+      Dated <- function(s) row %% ifelse(row <= s, startEvery, treeEvery) == 0
+      treeRow <- Dated(sum(atStart))
+      # The first row at the new thin may also follow on at the old
+      earlier <- Dated(sum(atStart) - 1)
+      if (isTRUE(sum(earlier) == nTree)) treeRow <- earlier
+      # A killed run may have written trees beyond its last logged row
+      if (isTRUE(sum(treeRow) <= nTree)) {
         return(sum(treeRow[seq_len(min(bi, length(row)))]))
       }
     }

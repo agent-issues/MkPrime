@@ -134,3 +134,54 @@ test_that("Tree burn-in follows thinning that changed mid-run (#584)", {
     Check(300L, 50L, c(40L, 10L), c(200L, 200L), bi)
   }
 })
+
+test_that("Tree burn-in survives surplus trees and an ambiguous switch (#584)", {
+  Posterior <- function(iters, nTree) {
+    samples <- .Samples(length(iters))
+    rownames(samples) <- iters
+    list(samples = samples, trees = as.list(seq_len(nTree)),
+         mcmc = list(thin = 10, treeThin = 20), thin = 20, treeThin = 20)
+  }
+  Dropped <- function(p) {
+    length(p$trees) - length(MkPrime:::.PostBurninData(p, 40L)$trees)
+  }
+  later <- seq(1520, by = 20, length.out = 50)
+  # A killed run's tree file may be ahead of its log
+  expect_equal(
+    Dropped(Posterior(c(seq(1010, by = 10, length.out = 50), later), 76L)), 20
+  )
+  # First new-thin iteration is also one old thin after the last old one
+  expect_equal(
+    Dropped(Posterior(c(seq(1020, by = 10, length.out = 50), later), 75L)), 20
+  )
+})
+
+test_that("A later job does not inherit the ESS history (#605)", {
+  .LocalNullDevice()
+  env <- MkPrime:::.tracePlotEnv
+  Reset <- function() {
+    MkPrime:::.ResetEssHistory()
+    env$lastIter <- 0L
+    env$jobStart <- NULL
+  }
+  Reset()
+  withr::defer(Reset())
+  Sampling <- function(iter, elapsed) {
+    MkpTracePlot(list(
+      iter = iter, nIter = 5000L, warmup = 500L, inWarmup = FALSE,
+      nRuns = 1L, runSamples = list(.Samples(20)),
+      recentAcceptance = NA_real_, elapsed = elapsed
+    ))
+  }
+  Sampling(1000L, 100)
+  Sampling(3000L, 1)
+  expect_equal(env$iterHistory, 3000L)
+})
+
+test_that("SetBurnin() reports a too-large value itself (#660)", {
+  posterior <- structure(
+    list(samples = .Samples(10), trees = list()),
+    class = "MkPosterior"
+  )
+  expect_error(SetBurnin(posterior, 3e9), "less than the number")
+})
