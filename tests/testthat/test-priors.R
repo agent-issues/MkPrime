@@ -371,3 +371,10 @@ test_that("Agreeing treeLengthRate and expSteps are accepted and shown", {
   unset <- capture.output(print(MkPrimeModel()), type = "message")
   expect_no_match(unset, "expSteps: ", fixed = TRUE)
 })
+
+test_that("print marks an expSteps that does not set the prior mean", {
+  model <- MkPrimeModel(treeLengthRate = 0.5)
+  model$expSteps <- 1.5
+  shown <- capture.output(print(model), type = "message")
+  expect_match(paste(shown, collapse = " "), "not the prior mean")
+})

@@ -479,11 +479,16 @@ MkPrimeModel <- function(
 }
 
 
+.TreeLengthAgrees <- function(shape, rate, expSteps) {
+  abs(shape / rate - expSteps) <= 0.01 * expSteps
+}
+
+
 # Not checked at finalisation: a finalised model with a user-set rate carries
 # an expSteps derived from the data, which need not agree with it.
 .CheckTreeLengthAgreement <- function(shape, rate, expSteps) {
   priorMean <- shape / rate
-  if (abs(priorMean - expSteps) > 0.01 * expSteps) {
+  if (!.TreeLengthAgrees(shape, rate, expSteps)) {
     cli::cli_abort(c(
       "{.arg treeLengthRate} and {.arg expSteps} disagree.",
       x = "{.code treeLengthRate = {rate}} gives a prior mean tree length of
@@ -1235,12 +1240,21 @@ print.MkPrimeModel <- function(x, ...) {
   tlPriorStr <- paste0("Gamma(", x$treeLengthShape, ", ",
                        x$treeLengthRate %||% "auto: shape / expSteps", ")")
 
+  stepsStr <- if (!is.null(x$expSteps)) {
+    paste0(
+      "expSteps: ", signif(x$expSteps, 4),
+      if (!is.null(x$treeLengthRate) && !.TreeLengthAgrees(
+        x$treeLengthShape, x$treeLengthRate, x$expSteps
+      )) " (starting branch lengths only; not the prior mean)"
+    )
+  }
+
   cli::cli_ul(c(
     "Coding: {x$coding}",
     "ACRV categories: {x$nCat}",
     "Relabelling correction: {x$relabel}",
     paste0("Tree length prior: ", tlPriorStr),
-    if (!is.null(x$expSteps)) paste0("expSteps: ", signif(x$expSteps, 4)),
+    stepsStr,
     "rate_loss prior: LogNormal({x$rateLossMeanlog}, {x$rateLossSdlog})",
     "rate_log_sd prior: Gamma({x$rateLogSdShape}, {x$rateLogSdRate})",
     paste0("k' prior: ", k_prior_str, "; k' <= {x$kprimeTruncK %||% 200}"),
