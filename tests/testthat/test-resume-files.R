@@ -1,4 +1,5 @@
-# Which files a resume reads and writes: copied or moved checkpoints (#586).
+# Which files a resume reads and writes: copied or moved checkpoints (#586),
+# lost files (#588) and rewinding to the checkpoint (#676).
 skip_under_memcheck()
 
 ResumeData <- function() {
@@ -225,4 +226,52 @@ test_that(".RebaseCheckpoint() keeps a run's layout below its checkpoint", {
   # A checkpoint that records no path of its own cannot be told to have moved.
   ck$mcmc$checkpointFile <- NULL
   expect_identical(.RebaseCheckpoint(ck, files[1], dir), ck)
+})
+
+test_that("a resume without its log does not empty the tree file (#588)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  set.seed(8)
+  ckp <- StartJob(d, dir, nRuns = 2L, nCore = 1L)
+  unlink(file.path(dir, "run_1.log"))
+  before <- Snapshot(dir)
+  expect_error(Resume(ckp, d, 1500L), "run_trees_1\\.nwk")
+  expect_identical(Snapshot(dir), before)
+
+  # With the trees set aside too, the chain carries on without its past.
+  file.rename(file.path(dir, "run_trees_1.nwk"), file.path(dir, "kept.nwk"))
+  expect_warning(res <- Resume(ckp, d, 1500L), "previous samples unavailable")
+  expect_identical(NTrees(file.path(dir, "run_trees_1.nwk")), 100L)
+  expect_identical(NTrees(file.path(dir, "run_trees_2.nwk")), 200L)
+  expect_false(any(vapply(res$trees, is.null, logical(1))))
+})
+
+test_that("a resume without its tree file is refused (#588)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  set.seed(9)
+  ckp <- StartJob(d, dir, nRuns = 2L, nCore = 1L)
+  unlink(file.path(dir, "run_trees_2.nwk"))
+  before <- Snapshot(dir)
+  expect_error(Resume(ckp, d, 1500L), "run_trees_2\\.nwk")
+  expect_identical(Snapshot(dir), before)
+})
+
+test_that("a resume rewinds the log and trees to its checkpoint (#676)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  set.seed(10)
+  ckp <- StartJob(d, dir, nRuns = 1L)
+  # A kill between a flush and the next checkpoint leaves rows and trees
+  # that the checkpoint does not know of.
+  early <- withr::local_tempfile()
+  file.copy(ckp, early)
+  Resume(ckp, d, 1500L)
+  file.copy(early, ckp, overwrite = TRUE)
+
+  res <- Resume(ckp, d, 2000L)
+  expect_identical(LogIters(file.path(dir, "run.log")),
+                   seq.int(505L, 2000L, by = 5L))
+  expect_identical(NTrees(file.path(dir, "run_trees.nwk")), 300L)
+  expect_length(res$trees, 300L)
 })

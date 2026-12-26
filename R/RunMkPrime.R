@@ -4653,6 +4653,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
                {.fn setwd}."
       ))
     }
+    .CheckLogTreePairs(logFilePaths, treeFilePaths, runs)
     logsRecreated <- FALSE
     for (i in seq_along(logFilePaths)) {
       if (!file.exists(logFilePaths[i])) {
@@ -5000,6 +5001,31 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     .BuildResult(liveRuns, model, mkd, mcmc, paramNames, logFilePaths,
                  ckpIter, "interrupted")
   })
+}
+
+
+# A run's log and tree file hold the same samples, so a resume that finds only
+# one of them would have to discard it or leave gaps in the other.
+.CheckLogTreePairs <- function(logFiles, treeFiles, runs) {
+  if (is.null(treeFiles)) return(invisible())
+  nTrees <- vapply(runs, function(r) as.integer(r$tree_saved_idx %||% 0L),
+                   integer(1))
+  hasLog <- file.exists(logFiles)
+  hasTrees <- file.exists(treeFiles)
+  noLog <- !hasLog & hasTrees & file.size(treeFiles) > 0
+  noTrees <- hasLog & !hasTrees & nTrees > 0L
+  if (any(noLog | noTrees)) {
+    lost <- c(logFiles[noLog], treeFiles[noTrees])
+    kept <- c(treeFiles[noLog], logFiles[noTrees])
+    cli::cli_abort(c(
+      "Cannot find {.file {lost}}, which this checkpoint's run wrote.",
+      "x" = "Resuming without {cli::qty(lost)}{?it/them} would put {.file {kept}} \\
+             out of step.",
+      "i" = "Restore {cli::qty(lost)}{?it/them}. Or, to continue from the \\
+             checkpoint without its earlier samples, move {.file {kept}} \\
+             elsewhere."
+    ))
+  }
 }
 
 

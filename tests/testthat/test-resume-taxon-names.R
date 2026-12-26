@@ -108,12 +108,15 @@ test_that("taxa that a tree file cannot tell apart are refused (#689)", {
   d <- NamedData(c("a b", "a_b", "x;y", "x:y", "t1"))
   dir <- withr::local_tempdir()
   expect_error(
-    RunMkPrime(d$pd, d$tree, mcmc = NamedMcmc(dir, 1000L, nRuns = 1L)),
+    allow_warning(
+      RunMkPrime(d$pd, d$tree, mcmc = NamedMcmc(dir, 1000L, nRuns = 1L)),
+      "invariant"
+    ),
     "\"a b\".*\"a_b\".*\"x;y\".*\"x:y\""
   )
   expect_length(list.files(dir), 0L)
 
-  # A job started before that check.
+  # A resume can still meet such a file.
   file <- file.path(dir, "run_trees.nwk")
   ape::write.tree(d$tree, file)
   expect_error(.ReadRunTrees(file, d$tree$tip.label), "Not told apart")
@@ -121,7 +124,7 @@ test_that("taxa that a tree file cannot tell apart are refused (#689)", {
   res <- allow_warning(
     RunMkPrime(d$pd, d$tree, mcmc = NamedMcmc(dir, 1000L, nRuns = 1L,
                                               treeFile = FALSE)),
-    "maxWarmup"
+    "maxWarmup|invariant"
   )
   expect_setequal(res$trees[[1]]$tip.label, d$tree$tip.label)
 })
