@@ -407,9 +407,9 @@ per-character \code{kPrime_i}, branch lengths, and columns no move updates
 (such as \code{p} when there are no transformational characters). This includes
 \code{kprime_alpha}, \code{kprime_beta}, \code{beta_scale}, the per-class \code{rate_log_sd}
 columns, \verb{w_*} and \code{hyper_tau}. A judged parameter whose ESS or R-hat cannot
-be computed -- because it did not move, holds a non-finite value, or
-different runs are stuck at different values -- blocks the stop rather
-than being skipped.
+be computed -- because it did not move in one of the runs, or holds a
+non-finite value -- blocks the stop rather than being skipped. A check that
+finds no new samples, as when \code{thin} exceeds \code{checkEvery}, is ignored.
 
 A run on its own (\code{nRuns = 1}, or serial runs with \code{nCore = 1}) judges
 \code{minEss} on its convergence window: at first its last

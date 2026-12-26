@@ -299,9 +299,9 @@
 #' (such as `p` when there are no transformational characters). This includes
 #' `kprime_alpha`, `kprime_beta`, `beta_scale`, the per-class `rate_log_sd`
 #' columns, `w_*` and `hyper_tau`. A judged parameter whose ESS or R-hat cannot
-#' be computed -- because it did not move, holds a non-finite value, or
-#' different runs are stuck at different values -- blocks the stop rather
-#' than being skipped.
+#' be computed -- because it did not move in one of the runs, or holds a
+#' non-finite value -- blocks the stop rather than being skipped. A check that
+#' finds no new samples, as when `thin` exceeds `checkEvery`, is ignored.
 #'
 #' A run on its own (`nRuns = 1`, or serial runs with `nCore = 1`) judges
 #' `minEss` on its convergence window: at first its last

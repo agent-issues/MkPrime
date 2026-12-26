@@ -3630,6 +3630,9 @@ RunMkPrime <- function(data, tree = NULL,
 
   combined <- do.call(rbind, perRunSamples)
   ess <- .EssMatrix(combined)
+  # Joined to a run that moved, a run stuck near its mean would leave no trace.
+  stuck <- lapply(perRunSamples, function(s) apply(s, 2, .IsConstant))
+  ess[Reduce(`|`, stuck)] <- NA_real_
 
   # Exclude kPrime nuisance parameters from convergence criteria (M-098)
   isConvParam <- .ConvergenceTier(names(ess), mcmc$fixedCols) == "gate"

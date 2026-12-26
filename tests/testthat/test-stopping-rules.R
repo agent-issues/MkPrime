@@ -130,3 +130,50 @@ test_that("the cross-run phase does not count the same rows twice (#666)", {
   expect_identical(out$stopReason, "converged")
   expect_identical(counter$checks, 4L)
 })
+
+# --- #667 ---
+
+.WriteLog667 <- function(columns) {
+  file <- tempfile(fileext = ".log")
+  rows <- data.frame(Sample = seq_along(columns[[1]]), columns)
+  write.table(rows, file, sep = "\t", quote = FALSE, row.names = FALSE)
+  file
+}
+
+test_that("a parameter frozen in one run blocks minEss (#667)", {
+  set.seed(667)
+  n <- 400L
+  Log <- function(rate) {
+    .WriteLog667(list(log_posterior = rnorm(n), tree_length = rnorm(n),
+                      rate_log_sd = rate))
+  }
+  moving <- Log(rnorm(n))
+  frozen <- Log(rep(0.1, n))
+  on.exit(unlink(c(moving, frozen)), add = TRUE)
+  cols <- c("log_posterior", "tree_length", "rate_log_sd")
+  mcmc <- list(minEss = 200)
+
+  expect_true(
+    .CheckConvergenceFromLogs(c(moving, moving), cols, mcmc)$converged
+  )
+  check <- .CheckConvergenceFromLogs(c(moving, frozen), cols, mcmc)
+  expect_identical(check$minEss, NA_real_)
+  expect_identical(names(which(is.na(check$ess))), "rate_log_sd")
+  expect_false(check$converged)
+  # A column that no move updates is constant by design.
+  mcmc$fixedCols <- "rate_log_sd"
+  expect_true(
+    .CheckConvergenceFromLogs(c(moving, frozen), cols, mcmc)$converged
+  )
+})
+
+test_that("a parameter the model holds constant does not block (#667)", {
+  set.seed(6670)
+  # `p` and `rate_neo` have nothing to act on without transformational
+  # characters.
+  res <- .StopRun(nRuns = 2L, nIter = 2e4, minEss = 5, maxRhat = 2,
+                  neomorphic = 1:2)
+  expect_true("p" %in% res$mcmc$fixedCols)
+  expect_length(unique(res$samples[, "p"]), 1L)
+  expect_identical(res$stop_reason, "converged")
+})
