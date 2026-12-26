@@ -172,18 +172,42 @@
 # When a process started; `NULL` if there is none with this ID, `NA` if there
 # is but it will not say.
 .ProcessStart <- function(pid) {
+  pid <- as.integer(pid)
   tryCatch({
-    handle <- ps::ps_handle(as.integer(pid))
+    handle <- ps::ps_handle(pid)
     # Killed, but not yet cleared away by its parent.
     if (.Platform$OS.type == "unix" &&
         identical(ps::ps_status(handle), "zombie")) {
       NULL
     } else {
-      as.numeric(ps::ps_create_time(handle))
+      as.numeric(ps::ps_create_time(handle)) + .BootShift()
     }
   },
   no_such_process = function(e) NULL,
-  error = function(e) NA_real_)
+  error = function(e) if (.NoProcess(pid)) NULL else NA_real_)
+}
+
+
+# Whether a process that `ps` cannot read has ended. On Linux, its error is the
+# same for one that has ended as for another user's that /proc hides
+# (`hidepid`), but only the latter has a priority.
+.NoProcess <- function(pid) {
+  .Platform$OS.type == "unix" && !is.na(pid) && is.na(tools::psnice(pid))
+}
+
+
+# What to add to a start time from `ps`. On Linux it counts from a boot time
+# that moves on whenever the computer sleeps, which would make a live job's
+# process look like a newer one; the kernel's own record stays put.
+.BootShift <- function(stat = "/proc/stat") {
+  if (!file.exists(stat)) return(0)
+  boot <- grep("^btime ", readLines(stat), value = TRUE)
+  # Return:
+  if (length(boot)) {
+    as.numeric(sub("btime ", "", boot)) - as.numeric(ps::ps_boot_time())
+  } else {
+    0
+  }
 }
 
 

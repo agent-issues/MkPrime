@@ -334,18 +334,70 @@ test_that("a lock that this session left behind is replaced (#655)", {
 
 test_that(".ProcessStart() tells ended processes from unreadable ones", {
   start <- .ProcessStart(Sys.getpid())
-  expect_lt(abs(start - as.numeric(ps::ps_create_time())), 1)
+  # Linux records when it booted to the second.
+  expect_lt(abs(start - as.numeric(ps::ps_create_time())), 2)
   with_mocked_bindings(
     expect_identical(.ProcessStart(1L), NA_real_),
     ps_handle = function(...) stop("Access denied"), .package = "ps"
   )
   # Taken to be the owner, for want of evidence.
   expect_true(.OwnerAlive(list(pid = Sys.getpid(), start = NA)))
+  expect_identical(.ProcessStart(NA), NA_real_)
+
+  ended <- Bystander()
+  ended$kill()
+  ended$wait(5000)
+  expect_null(.ProcessStart(ended$get_pid()))
+
   skip_on_os("windows")
+  # Another user's process, where /proc hides those.
   with_mocked_bindings(
-    expect_null(.ProcessStart(Sys.getpid())),
-    ps_status = function(...) "zombie", .package = "ps"
+    expect_identical(.ProcessStart(Sys.getpid()), NA_real_),
+    ps_handle = function(...) {
+      stop(errorCondition("No such file or directory", class = "os_error"))
+    },
+    .package = "ps"
   )
+})
+
+test_that("a process that its parent has not cleared away has ended (#655)", {
+  skip_on_os("windows")
+  skip_if_not_installed("processx")
+  # `sleep` takes the shell's place, and never asks after the shell's child.
+  parent <- processx::process$new(
+    "sh", c("-c", "sleep 0.2 & echo $!; exec sleep 60"), stdout = "|"
+  )
+  withr::defer(parent$kill())
+  parent$poll_io(5000)
+  zombie <- as.integer(parent$read_output_lines(n = 1))
+  Status <- function() ps::ps_status(ps::ps_handle(zombie))
+  for (i in 1:50) if (Status() == "zombie") break else Sys.sleep(0.1)
+  expect_identical(Status(), "zombie")
+  expect_null(.ProcessStart(zombie))
+})
+
+test_that("a computer's sleep does not change when a process started (#655)", {
+  start <- .ProcessStart(Sys.getpid())
+  Later <- function(t) {
+    force(t)
+    function(...) t + 3600
+  }
+  skip_if_not(file.exists("/proc/stat"))
+  with_mocked_bindings(
+    expect_equal(.ProcessStart(Sys.getpid()), start, tolerance = 1e-12),
+    ps_create_time = Later(ps::ps_create_time()),
+    ps_boot_time = Later(ps::ps_boot_time()),
+    .package = "ps"
+  )
+})
+
+test_that(".BootShift() needs the kernel's record of when it booted (#655)", {
+  stat <- withr::local_tempfile()
+  expect_identical(.BootShift(stat), 0)
+  writeLines("cpu 1 2 3", stat)
+  expect_identical(.BootShift(stat), 0)
+  writeLines(c("cpu 1 2 3", "btime 1000", "processes 9"), stat)
+  expect_equal(.BootShift(stat), 1000 - as.numeric(ps::ps_boot_time()))
 })
 
 test_that("a lock waits for the workers of a session that was killed (#655)", {
