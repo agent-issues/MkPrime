@@ -135,6 +135,32 @@ test_that("a rejection restores the marginal_k cache it displaced (#570)", {
   }
 })
 
+test_that("no rate_loss move refills the marginal_k cache (#570)", {
+  chain <- .RestoreChain(8L)
+  Fire <- function(type, idx = 0L, beta = 1, tuning = 0.6) {
+    do_move_cpp(chain$dataPtr, chain$statePtr, type, idx, tuning, 5, 3L, beta)
+  }
+  NCand <- function() get_marginal_cache_state(chain$statePtr)$charLLNCand
+  # Return to a p that needs fewer candidates than the cache has gathered: a
+  # refill would hold only those.
+  filled <- NCand()
+  P <- function() get_mcmc_state(chain$statePtr)$p
+  p <- P()
+  for (try in 1:500) {
+    Fire(30L, beta = 0, tuning = 2)
+    if (min(NCand() - filled) > 0L && P() > p) break
+  }
+  gathered <- NCand()
+  expect_gt(min(gathered - filled), 0L)
+  expect_gt(P(), p)
+  for (move in .kRestoreMoves[c("rate_loss", "slice_rl", "param_rl")]) {
+    for (beta in c(0, 1, 200)) {
+      Fire(move[[1]], move[[2]], beta = beta)
+      expect_identical(NCand(), gathered)
+    }
+  }
+})
+
 test_that("a p-move adds only the candidates its cache lacks (#570)", {
   chain <- .RestoreChain(7L)
   twin <- .RestoreChain(7L)

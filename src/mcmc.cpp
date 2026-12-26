@@ -3882,12 +3882,13 @@ static double eval_slice_target(McmcData* data, McmcState* state,
   } else if (data->marginalK) {
     // MARGINAL-K-SLICE-001: under marginal_k the slice target must be the
     // marginal-over-k likelihood, NOT the fixed-kPrime evaluator (state->kPrime
-    // is pinned to kObs in marginal mode). Reset the charLL cache first so the
+    // is pinned to kObs in marginal mode). Unless the scalar is rate_loss, which
+    // the raw LLs do not depend on, reset the charLL cache first so the
     // marginal evaluator does the full rebuild against the proposed scalar
     // rather than taking the p-only fast-path on stale rawLL. Routed through
     // compute_full_loglik_at — the same dispatcher the do_move_impl MH path
     // uses, which is empirically correct under marginal_k.
-    state->charLLCacheReady = false;
+    if (paramIdx != 1) state->charLLCacheReady = false;
     logLik = compute_full_loglik_at(
         *data, *state, state->parent, state->child, edgeLen);
   } else {
@@ -3989,8 +3990,8 @@ static bool slice_scalar_impl(McmcData* data, McmcState* state,
         // marginal-over-k evaluator (not the fixed-kPrime path). Reset the
         // charLL cache so the rebuild honours the accepted scalar; the rebuild
         // re-sets charLLCacheReady=true, leaving a coherent cache for the next
-        // p-move fast-path (whose rawLL is independent of p).
-        state->charLLCacheReady = false;
+        // p-move fast-path (whose rawLL is independent of p and rate_loss).
+        if (paramIdx != 1) state->charLLCacheReady = false;
         state->logLik = compute_full_loglik_at(
             *data, *state, state->parent, state->child, edgeLen);
         // Invalidate partition cache (full recompute was done)
@@ -5446,6 +5447,8 @@ static bool keeps_char_ll(int moveType, int charIdx) {
     case 35:  // gibbs_p_marginal
     case 41:  // extension move
       return true;
+    case 19:  // slice_scalar
+      return charIdx == 1;  // rate_loss
     case 40:  // scale_param
       return is_ext_scalar(charIdx) || (charIdx >= 0 &&
         kScalarParams[charIdx].field == &McmcState::rateLoss);

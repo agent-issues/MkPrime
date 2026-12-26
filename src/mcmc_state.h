@@ -737,7 +737,7 @@ double cpp_log_likelihood_marginal(
 //   | tree topology (5, 6, ...)   | invalidate_all   | invalidate_all        |
 //   | branch length (0, 4, 23..)  | invalidate_all   | invalidate_all        |
 //   | rate_log_sd (2, 31, 34)     | invalidate_all   | invalidate_all        |
-//   | rate_loss (1, 40)           | valid            | invalidate_neo_only   |
+//   | rate_loss (1, 19, 40)       | valid            | invalidate_neo_only   |
 //   | extension parameters (41)   | valid            | valid                 |
 //   | rate_neo (3)                | invalidate_all   | invalidate_all        |
 //
