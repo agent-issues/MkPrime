@@ -116,7 +116,9 @@ test_that("a mid-round resume keeps the round's best so far (#221)", {
     .package = "MkPrime"
   )
   unlink(cancelFile)
-  ResumeMkPrime(snapFile, .tuningData, .tuningTree)
+  # The log is named after the checkpoint, so belongs to that name alone.
+  file.copy(snapFile, cpFile, overwrite = TRUE)
+  ResumeMkPrime(cpFile, .tuningData, .tuningTree)
   # The candidate on trial is judged against the best found before the
   # checkpoint, not against nothing.
   expect_identical(seen$bestRate, saved$bestRate)

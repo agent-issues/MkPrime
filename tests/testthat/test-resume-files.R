@@ -149,6 +149,30 @@ test_that("a checkpoint copied within its directory is refused (#586)", {
   expect_identical(Snapshot(dir), before)
 })
 
+test_that("a copy does not take over a log the user did not name (#586)", {
+  d <- ResumeData()
+  root <- withr::local_tempdir()
+  orig <- file.path(root, "orig")
+  dir.create(orig)
+  ckp <- file.path(orig, "run.ckp")
+  set.seed(14)
+  allow_warning(
+    RunMkPrime(d$pd, d$tree, mcmc = MkPrimeMCMC(
+      nRuns = 1L, nIter = 1000L, thin = 5L, minWarmup = 500L, maxWarmup = 500L,
+      autoTune = FALSE, checkEvery = 500L, checkpointFile = ckp, maxTime = 60
+    )),
+    "maxWarmup"
+  )
+  snapshot <- file.path(orig, "snapshot.ckp")
+  file.copy(ckp, snapshot)
+  before <- Snapshot(orig)
+  expect_error(Resume(snapshot, d, 1500L), "run_mkp_run\\.log")
+
+  res <- Resume(CopyFiles(orig, file.path(root, "backup")), d, 1500L)
+  expect_identical(nrow(res$samples), 200L)
+  expect_identical(Snapshot(orig), before)
+})
+
 test_that("a renamed checkpoint does not take over the files beside it (#586)", {
   d <- ResumeData()
   root <- withr::local_tempdir()
