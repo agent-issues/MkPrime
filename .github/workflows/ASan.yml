@@ -66,6 +66,8 @@ jobs:
           while IFS= read -r path; do
             case $path in
               src/*|inst/include/*|memcheck/*) run=true ;;
+              # memcheck/vignettes.R builds the articles it lists.
+              _pkgdown.yml) run=true ;;
               .github/workflows/ASan.yml) run=true ;;
               .github/workflows/R-CMD-check.yml) run=true ;;
             esac

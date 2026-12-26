@@ -76,11 +76,12 @@ jobs:
               R/*|src/*|inst/*|man/*|data/*|tests/*|vignettes/*) run=true ;;
               # Only the sanitisers read these.
               memcheck/*|.github/memcheck-times.tsv) sanitise=true ;;
+              _pkgdown.yml) sanitise=true ;;
               .github/workflows/memcheck.yml) sanitise=true ;;
               .github/workflows/ASan.yml) sanitise=true ;;
               # No check reads these.
               dev/*|data-raw/*|docs/*|Meta/*|.githooks/*) ;;
-              .github/ISSUE_TEMPLATE/*|_pkgdown.yml) ;;
+              .github/ISSUE_TEMPLATE/*) ;;
               .github/workflows/claude.yml) ;;
               .github/workflows/codemeta.yml) ;;
               .github/workflows/ecology-extension.yml) ;;
