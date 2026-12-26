@@ -297,3 +297,29 @@ test_that("a maxRhat job records the runs its time did not reach (#589)", {
   expect_identical(res$dropped_runs$reason, rep("unstarted", 2))
   expect_gt(nrow(res$samples), 0L)
 })
+
+# --- #647 ---
+
+test_that("a job verdict holds only for the same demands or fewer (#647)", {
+  mcmc <- list(nIter = 5000L, minEss = 100, maxRhat = 1.05, minTreeEss = NULL,
+               nRuns = 2L)
+  verdict <- .JobVerdict("converged", list(1, 2), mcmc)
+  Holds <- function(...) {
+    .JobStillConverged(verdict, modifyList(mcmc, list(...)))
+  }
+  expect_true(Holds())
+  expect_true(Holds(minEss = 50, maxRhat = 1.1, nIter = 4000L))
+  expect_true(Holds(minEss = NULL))
+  expect_false(Holds(minEss = 101))
+  expect_false(Holds(maxRhat = 1.04))
+  expect_false(Holds(minTreeEss = 10))
+  expect_false(Holds(nIter = 5001L))
+  expect_false(Holds(nIter = Inf))
+  # Without criteria the job runs to nIter.
+  expect_false(Holds(minEss = NULL, maxRhat = NULL))
+  expect_false(.JobStillConverged(NULL, mcmc))
+
+  expect_null(.JobVerdict("max_time", list(1, 2), mcmc))
+  # A run that was lost is owed another launch.
+  expect_null(.JobVerdict("converged", list(1), mcmc))
+})

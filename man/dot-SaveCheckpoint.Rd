@@ -14,7 +14,8 @@
   phase = NULL,
   model = NULL,
   serialPhase = NULL,
-  likelihoodVersion = .likelihoodVersion
+  likelihoodVersion = .likelihoodVersion,
+  verdict = NULL
 )
 }
 \description{

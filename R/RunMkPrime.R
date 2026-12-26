@@ -597,7 +597,8 @@ RunMkPrime <- function(data, tree = NULL,
                                           mcmc$checkpointFile, launchTimes)
         .SaveCheckpoint(.WithDroppedRuns(runs, launchRuns, drops), mcmc,
                         actualIter, paramNames, mcmc$checkpointFile,
-                        model = model)
+                        model = model,
+                        verdict = .JobVerdict(stopReason, runs, mcmc))
       }
     } else if (nRuns >= 2L && !is.null(mcmc$maxRhat)) {
       # M-146: cross-run R-hat convergence orchestrator
@@ -4289,7 +4290,8 @@ RunMkPrime <- function(data, tree = NULL,
 .SaveCheckpoint <- function(runs, mcmc, iter, paramNames, file,
                             moveWeights = NULL, phase = NULL,
                             model = NULL, serialPhase = NULL,
-                            likelihoodVersion = .likelihoodVersion) {
+                            likelihoodVersion = .likelihoodVersion,
+                            verdict = NULL) {
   isStreaming <- !is.null(mcmc$logFile)
 
   serialRuns <- lapply(runs, function(r) {
@@ -4358,6 +4360,7 @@ RunMkPrime <- function(data, tree = NULL,
   if (!is.null(phase))        payload$phase        <- phase
   if (!is.null(model))        payload$model        <- model
   if (!is.null(serialPhase))  payload$serialPhase  <- serialPhase
+  if (!is.null(verdict))      payload$verdict      <- verdict
 
   # Atomic write: save to a sibling .tmp first, then rename over the target.
   # file.rename() is atomic on POSIX and on Windows (same-volume).  This is
@@ -5070,9 +5073,14 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     }
   }
 
-  if (is.finite(mcmc$nIter) && all(perRunStarts > mcmc$nIter)) {
+  # A converged job whose log is lost has no samples left to return.
+  jobConverged <- isStreaming && !logsRecreated &&
+    .JobStillConverged(checkpoint$verdict, mcmc)
+  if (jobConverged ||
+      is.finite(mcmc$nIter) && all(perRunStarts > mcmc$nIter)) {
     result <- .BuildResult(runs, model, mkd, mcmc, paramNames, logFilePaths,
-                           max(perRunStarts) - 1L, "max_iter")
+                           max(perRunStarts) - 1L,
+                           if (jobConverged) "converged" else "max_iter")
     return(if (ownLog) .LoadLogSamples(result, logFilePaths) else result)
   }
 
@@ -5111,7 +5119,8 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
                                           parResult$launchTimes)
         .SaveCheckpoint(.WithDroppedRuns(runs, launchRuns, drops), mcmc,
                         actualIter, paramNames, mcmc$checkpointFile,
-                        model = model)
+                        model = model,
+                        verdict = .JobVerdict(stopReason, runs, mcmc))
       }
     } else if (isStreaming && nRuns >= 2L && !is.null(mcmc$maxRhat)) {
       # M-146: cross-run R-hat convergence orchestrator
