@@ -72,13 +72,19 @@
 
 # The issue's case: one near-random 8-state character on 200 tips, total
 # tree length 20, followed by ordinary characters.
+# `edgeScale`, if given, multiplies the exponential lengths in place of
+# scaling them to `treeLength`.
 .UnderflowCase <- function(nTip = 200L, nState = 8L, nOrdinary = 3L,
                            seed = 346L, treeLength = 20,
-                           shape = RandomTree) {
+                           shape = RandomTree, edgeScale = NA) {
   set.seed(seed)
   tree <- Preorder(shape(nTip))
   tree$edge.length <- rexp(nrow(tree$edge))
-  tree$edge.length <- tree$edge.length * treeLength / sum(tree$edge.length)
+  tree$edge.length <- if (is.na(edgeScale)) {
+    tree$edge.length * treeLength / sum(tree$edge.length)
+  } else {
+    tree$edge.length * edgeScale
+  }
   ordinary <- matrix(rep(0:1, each = nTip / 2), nTip, nOrdinary)
   states <- cbind(sample(0:(nState - 1), nTip, replace = TRUE), ordinary)
   states[sample(length(states), 10)] <- -1L
@@ -224,30 +230,52 @@ test_that("the node CL cache keeps its shifts across partial updates", {
   }
 })
 
+# Every Gibbs SPR candidate of `pruneRow` against a full evaluation of the
+# regrafted tree; the last candidate is the merged edge, split in half.
+.ExpectCandidatesExact <- function(chain, pruneRow) {
+  st <- get_mcmc_state(chain$statePtr)
+  x <- chain$x$tree
+  x$edge <- st$edge
+  x$edge.length <- st$treeLength * st$relBrLengths
+  FullLogLik <- function(y) {
+    cpp_log_likelihood_xptr(chain$dataPtr, y$edge[, 1], y$edge[, 2],
+                            y$edge.length, st$kPrime, st$rateLoss,
+                            st$rateLogSd, st$rateNeo, st$p, st$kprimeAlpha,
+                            st$kprimeBeta, st$betaScale)
+  }
+  en <- gibbs_spr_enumerate_cpp(chain$dataPtr, chain$statePtr, pruneRow)
+  nCand <- nrow(en$edges) - 1L
+  candLL <- vapply(seq_len(nCand), function(j) {
+    candRow <- which(x$edge[, 1] == en$edges[j, 1] &
+                       x$edge[, 2] == en$edges[j, 2])
+    FullLogLik(.ApplySpr(x, pruneRow, candRow, tau = 0.5))
+  }, double(1))
+  merged <- x
+  merged$edge.length[c(which(x$edge[, 2] == en$u),
+                       which(x$edge[, 1] == en$u & x$edge[, 2] != en$v))] <-
+    en$lMerge / 2
+  expect_gt(nCand, 0L)
+  expect_true(all(is.finite(en$logLik)))
+  expect_equal(en$logLik, c(candLL, FullLogLik(merged)), tolerance = 1e-12)
+  # Return:
+  en
+}
+
 test_that("Gibbs partial-CL evaluators rescale", {
   chain <- .UnderflowChain(MkPrimeModel(coding = "none", nCat = 2L))
-  st <- get_mcmc_state(chain$statePtr)
-  edge <- st$edge
-  len <- st$treeLength * st$relBrLengths
+  edge <- get_mcmc_state(chain$statePtr)$edge
   nTip <- NTip(chain$x$tree)
-
-  pruneRow <- which(edge[, 1] != nTip + 1L & edge[, 2] > nTip)[3]
-  en <- gibbs_spr_enumerate_cpp(chain$dataPtr, chain$statePtr, pruneRow)
-  expect_true(all(is.finite(en$logLik)))
-  expect_lt(max(en$logLik), -745)
-  # The merged edge is the subtree's own position, split in half
-  parentRow <- which(edge[, 2] == en$u)
-  sibRow <- which(edge[, 1] == en$u & edge[, 2] != en$v)
-  merged <- len
-  merged[c(parentRow, sibRow)] <- en$lMerge / 2
-  expect_equal(
-    en$logLik[length(en$logLik)],
-    cpp_log_likelihood_xptr(chain$dataPtr, edge[, 1], edge[, 2], merged,
-                            st$kPrime, st$rateLoss, st$rateLogSd, st$rateNeo,
-                            st$p, st$kprimeAlpha, st$kprimeBeta,
-                            st$betaScale),
-    tolerance = 1e-12
+  en <- .ExpectCandidatesExact(
+    chain, which(edge[, 1] != nTip + 1L & edge[, 2] > nTip)[3]
   )
+  expect_lt(max(en$logLik), -745)
+
+  # Longer edges put the rescaling on the regraft path and its siblings
+  long <- .UnderflowChain(MkPrimeModel(coding = "none", nCat = 2L),
+                          nTip = 300L, seed = 77L, edgeScale = 1.5)
+  lEdge <- get_mcmc_state(long$statePtr)$edge
+  eligible <- which(lEdge[, 1] != 301L & lEdge[, 2] > 300L)
+  for (pruneRow in eligible[c(20, 60)]) .ExpectCandidatesExact(long, pruneRow)
 
   # Ascertainment pseudo-characters take the same partial-CL path. Their
   # cached CLs are rescaled, so only a long path from the regraft point to
@@ -255,22 +283,8 @@ test_that("Gibbs partial-CL evaluators rescale", {
   variable <- .UnderflowChain(MkPrimeModel(coding = "variable", nCat = 1L),
                               nTip = 400L, treeLength = 800,
                               shape = PectinateTree)
-  vst <- get_mcmc_state(variable$statePtr)
-  vEdge <- vst$edge
-  vRow <- max(which(vEdge[, 2] > 400L))
-  ven <- gibbs_spr_enumerate_cpp(variable$dataPtr, variable$statePtr, vRow)
-  expect_true(all(is.finite(ven$logLik)))
-  vMerged <- vst$treeLength * vst$relBrLengths
-  vMerged[c(which(vEdge[, 2] == ven$u),
-            which(vEdge[, 1] == ven$u & vEdge[, 2] != ven$v))] <- ven$lMerge / 2
-  expect_equal(
-    ven$logLik[length(ven$logLik)],
-    cpp_log_likelihood_xptr(variable$dataPtr, vEdge[, 1], vEdge[, 2], vMerged,
-                            vst$kPrime, vst$rateLoss, vst$rateLogSd,
-                            vst$rateNeo, vst$p, vst$kprimeAlpha,
-                            vst$kprimeBeta, vst$betaScale),
-    tolerance = 1e-12
-  )
+  vEdge <- get_mcmc_state(variable$statePtr)$edge
+  .ExpectCandidatesExact(variable, max(which(vEdge[, 2] > 400L)))
 
   for (nodeA in edge[c(5, 60, 150), 2]) {
     res <- validate_swap_partial_cl(chain$dataPtr, chain$statePtr, nodeA)
