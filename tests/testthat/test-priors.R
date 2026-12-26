@@ -376,5 +376,5 @@ test_that("print marks an expSteps that does not set the prior mean", {
   model <- MkPrimeModel(treeLengthRate = 0.5)
   model$expSteps <- 1.5
   shown <- capture.output(print(model), type = "message")
-  expect_match(paste(shown, collapse = " "), "not the prior mean")
+  expect_match(paste(shown, collapse = " "), "not used")
 })

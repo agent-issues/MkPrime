@@ -15,9 +15,6 @@
 #' @param treeLengthShape,treeLengthRate Shape and rate for the Gamma prior
 #'   on tree length. Defaults: shape = 2, rate = `treeLengthShape / expSteps`,
 #'   so that the prior mean tree length is `expSteps`.
-#'   Supplying both `treeLengthRate` and `expSteps` is an error unless the
-#'   prior mean, `treeLengthShape / treeLengthRate`, is within 1% of
-#'   `expSteps`.
 #' @param expSteps Expected number of state changes per character: the prior
 #'   mean tree length, in the per-character units of branch length. Default
 #'   `NULL` computes it from the data as the parsimony score of the
@@ -159,6 +156,10 @@
 #' \eqn{4-5\times}{4-5x} for binary-dominated datasets.
 #' See `vignette("het-details", package = "MkPrime")` for the full
 #' mathematical derivation.
+#'
+#' @section Tree-length prior:
+#' Supplying both `treeLengthRate` and `expSteps` is an error unless the prior
+#' mean, `treeLengthShape / treeLengthRate`, is within 1% of `expSteps`.
 #'
 #' @return An S3 object of class `MkPrimeModel`.
 #' @export
@@ -1245,7 +1246,7 @@ print.MkPrimeModel <- function(x, ...) {
       "expSteps: ", signif(x$expSteps, 4),
       if (!is.null(x$treeLengthRate) && !.TreeLengthAgrees(
         x$treeLengthShape, x$treeLengthRate, x$expSteps
-      )) " (starting branch lengths only; not the prior mean)"
+      )) " (not used: treeLengthRate sets the prior)"
     )
   }
 

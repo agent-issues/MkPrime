@@ -49,10 +49,7 @@ transformational characters. Default \code{TRUE}.}
 
 \item{treeLengthShape, treeLengthRate}{Shape and rate for the Gamma prior
 on tree length. Defaults: shape = 2, rate = \code{treeLengthShape / expSteps},
-so that the prior mean tree length is \code{expSteps}.
-Supplying both \code{treeLengthRate} and \code{expSteps} is an error unless the
-prior mean, \code{treeLengthShape / treeLengthRate}, is within 1\% of
-\code{expSteps}.}
+so that the prior mean tree length is \code{expSteps}.}
 
 \item{expSteps}{Expected number of state changes per character: the prior
 mean tree length, in the per-character units of branch length. Default
@@ -222,5 +219,11 @@ This feature is intended for \strong{model comparison} (e.g. via
 \eqn{4-5\times}{4-5x} for binary-dominated datasets.
 See \code{vignette("het-details", package = "MkPrime")} for the full
 mathematical derivation.
+}
+
+\section{Tree-length prior}{
+
+Supplying both \code{treeLengthRate} and \code{expSteps} is an error unless the prior
+mean, \code{treeLengthShape / treeLengthRate}, is within 1\% of \code{expSteps}.
 }
 
