@@ -204,9 +204,9 @@ auxiliary flag $r$ is set, the chain is a chain on $(x, r)$. Its stationary law
 puts mass $\pi(x)\,a(x)$ on $r = 1$, where $a(x)$ is the probability that the
 flag is set at $x$, and the move preserves that only if
 $(\pi a)K_{35} = \pi a$, which fails unless $a$ is constant in $p$. The first
-implementation ran only on a warm cache. Every other move clears the cache on
-entry; an accepted MH move refills it, while a rejection, a refusal, a
-self-accepting multi-configuration move or a slice move leaves it cold. So
+implementation ran only on a warm cache. Every other move cleared the cache on
+entry; an accepted MH move refilled it, while a rejection, a refusal, a
+self-accepting multi-configuration move or a slice move left it cold. So
 whether the move fired depended on the preceding move's acceptance, which
 depends on $p$, and beside `scale_p` the move biased the posterior sd of $p$
 by up to 17% (#511). The move therefore refills a cold cache at the current
