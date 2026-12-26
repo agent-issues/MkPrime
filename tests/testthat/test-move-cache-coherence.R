@@ -1,10 +1,11 @@
 # The log-likelihood a state carries must equal a fresh evaluation, whatever
 # move ran before (#674). A move that leaves a cache stale is wrong only once a
 # later move reads that cache, so each move below is alternated with the
-# readers: nni and beta_simplex score through the node CL cache, and an
-# integer walk on k' updates the per-partition sums.
+# readers: beta_simplex and nni score through the node CL cache, while an
+# integer walk on k' and a rate_loss scale each update the per-partition sums
+# of one character type.
 
-.kReaders <- c(beta_simplex = 4L, nni = 5L, kPrime = 7L)
+.kReaders <- c(beta_simplex = 4L, nni = 5L, kPrime = 7L, rate_loss = 1L)
 
 .CoherenceData <- function() {
   set.seed(674L)
@@ -59,12 +60,26 @@
 # Largest departure of the carried log-likelihood from a fresh one, over
 # `nRound` rounds of cache-filling, `type`, and one reader in turn.
 #
-# Readers run at beta = 0, so that they are accepted and what they scored
-# reaches the state. `type` cycles through beta = 0, to force acceptance, 1,
-# and 50, to force rejection.
-.CoherenceDrift <- function(chain, type, idx = 0L, nRound = 36L) {
-  Fire <- function(type, idx, beta) {
-    do_move_cpp(chain$dataPtr, chain$statePtr, type, idx, 0.8, 5, 3L, beta)
+# A reader repeats at beta = 0 until accepted, so that what it scored reaches
+# the state. `type` does likewise in one third of rounds, and otherwise runs
+# once at beta = 1 or, to force rejection, 50. Both chains start with every
+# sampled k' one above its floor.
+.CoherenceDrift <- function(chain, type, idx = 0L, nRound = 48L) {
+  Fire <- function(type, idx, beta, maxTry = if (beta == 0) 100L else 1L) {
+    for (try in seq_len(maxTry)) {
+      if (do_move_cpp(chain$dataPtr, chain$statePtr, type, idx, 0.8, 5, 3L,
+                      beta)) {
+        return(TRUE)
+      }
+    }
+    # Return:
+    FALSE
+  }
+  KPrime <- function() get_mcmc_state(chain$statePtr)$kPrime[chain$trans + 1L]
+  NCached <- function() {
+    st <- get_mcmc_state(chain$statePtr)
+    # Return:
+    st$diagNniPartial + st$diagBsPartial
   }
   drift <- 0
   Check <- function() {
@@ -73,12 +88,22 @@
                chain$Cold())
     drift <<- max(drift, abs(carried - fresh))
   }
+  floorK <- KPrime() - 1L
   readers <- if (length(chain$trans)) .kReaders else .kReaders[-3]
   accepted <- logical(nRound)
-  read <- logical(nRound)
+  read <- cached <- setNames(integer(length(readers)), names(readers))
   for (i in seq_len(nRound)) {
-    reader <- readers[[(i - 1L) %% length(readers) + 1L]]
-    if (reader == 7L) {
+    at <- (i - 1L) %% length(readers) + 1L
+    reader <- readers[[at]]
+    if (type == 26L) {
+      # A block shift is refused if any k' would fall below its floor, and the
+      # prior opposes a shift upwards.
+      while (any(low <- KPrime() == floorK)) {
+        Fire(7L, chain$trans[[which(low)[[1L]]]], 0)
+      }
+      Check()
+    }
+    if (reader %in% c(1L, 7L)) {
       # An accepted cached move empties the per-partition sums. Refilling them
       # rescores the state, so it must follow a check.
       fill_partition_cache(chain$dataPtr, chain$statePtr)
@@ -90,14 +115,17 @@
     beta <- c(0, 1, 50)[((i - 1L) %/% length(readers)) %% 3L + 1L]
     accepted[i] <- Fire(type, focal, beta)
     Check()
-    read[i] <- Fire(reader, if (reader == 7L) chain$trans[[1L]] else 0L, 0)
+    nCached <- NCached()
+    readOk <- Fire(reader, if (reader == 7L) chain$trans[[1L]] else 0L, 0)
     Check()
+    if (accepted[i] && readOk) {
+      read[at] <- read[at] + 1L
+      cached[at] <- cached[at] + (NCached() > nCached)
+    }
   }
-  st <- get_mcmc_state(chain$statePtr)
   # Return:
   list(drift = drift, accepted = sum(accepted), rejected = sum(!accepted),
-       read = sum(accepted & read),
-       cached = st$diagNniPartial + st$diagBsPartial)
+       read = read, cached = cached[c("beta_simplex", "nni")])
 }
 
 # Move code, then the scalar or class index of moves that take one.
@@ -125,27 +153,30 @@
                               if (length(move) > 1L) move[[2L]] else 0L)
     expect_lt(result$drift, 1e-8, label = paste(name, "drift"))
     expect_gt(result$accepted, 0, label = paste(name, "acceptances"))
-    expect_gt(result$read, 0, label = paste(name, "accepted, then read"))
+    expect_gt(min(result$read), 0, label = paste(name, "accepted, then read"))
     if (rejects) {
       expect_gt(result$rejected, 0, label = paste(name, "rejections"))
     }
     if (cached) {
-      expect_gt(result$cached, 0, label = paste(name, "cached evaluations"))
+      expect_gt(min(result$cached), 0, label = paste(name, "cached reads"))
     }
   }
 }
 
 test_that("Metropolis moves keep every likelihood cache coherent (#674)", {
+  skip_under_memcheck()
   .ExpectCoherent(function() .CoherenceChain(kPrimePrior = "geometric"),
                   .kMhMoves)
 })
 
 test_that("Gibbs and slice moves keep every likelihood cache coherent (#674)", {
+  skip_under_memcheck()
   .ExpectCoherent(function() .CoherenceChain(kPrimePrior = "geometric"),
                   .kSelfAccepting, rejects = FALSE)
 })
 
 test_that("moves of other priors and codings keep caches coherent (#674)", {
+  skip_under_memcheck()
   BetaGeometric <- function() .CoherenceChain(kPrimePrior = "beta_geometric")
   .ExpectCoherent(
     BetaGeometric,
@@ -168,9 +199,12 @@ test_that("moves of other priors and codings keep caches coherent (#674)", {
 
 # Nor is it filled when classes differ in shape or rate.
 test_that("moves on partition classes keep caches coherent (#674)", {
+  skip_under_memcheck()
   classMoves <- list(class_rate_log_sd_1 = c(31L, 1L),
                      class_rate_log_sd_2 = c(31L, 2L), class_w = 32L)
   .ExpectCoherent(.CoherencePartitioned, c(.kMhMoves, classMoves),
+                  cached = FALSE)
+  .ExpectCoherent(.CoherencePartitioned, .kSelfAccepting, rejects = FALSE,
                   cached = FALSE)
   .ExpectCoherent(function() .CoherencePartitioned(hyperprior = TRUE),
                   c(classMoves, list(hyper_tau = 34L)), cached = FALSE)

@@ -29,7 +29,7 @@ test_that("gibbs_p_marginal alone samples the exact p posterior (#677)", {
   }
 
   # Quadrature on logit(p), whose Jacobian is p (1 - p).
-  grid <- stats::plogis(seq(-9, 9, length.out = 601L))
+  grid <- stats::plogis(seq(-15, 15, length.out = 1001L))
   logPost <- vapply(grid, function(p) {
     st <- get_mcmc_state(Pointer(p))
     st$logLik + st$logPrior

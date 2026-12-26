@@ -91,7 +91,7 @@ test_that("coupled chains sample their tempered tree lengths (#673)", {
   set.seed(6731L)
   run <- .CoupledDraws(dataPtr, list(Pointer(3), Pointer(6)), betas, 0L, 0L,
                        length(state$rel_br_lengths),
-                       function(st) st$treeLength)
+                       function(st) st$treeLength, nBatch = 1500L)
   .ExpectTargets(run, targets)
 })
 
