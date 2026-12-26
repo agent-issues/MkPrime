@@ -339,3 +339,69 @@ test_that("informative coding refuses transformational characters", {
   expect_error(.PrepareData(mkd), "not yet available for transformational")
   expect_type(.PrepareData(mkd, coding = "variable"), "externalptr")
 })
+
+# Closed form for a star tree with edges of length t: conditional on the root
+# state, tips are independent, so patterns are counted rather than enumerated.
+.StarUninfNonconst <- function(n, k, t) {
+  expTerm <- exp(-k * t / (k - 1))
+  logSame <- log(1 / k + (1 - 1 / k) * expTerm)
+  logDiff <- log((1 - expTerm) / k)
+  LogFall <- function(a, m) {
+    ifelse(m > a, -Inf, lgamma(a + 1) - lgamma(pmax(a - m, 0) + 1))
+  }
+  m <- seq_len(n - 2)
+  # Background state on n - m tips, m tips with a state each. The root holds
+  # the background state, a deviant tip's state, or a state no tip carries.
+  background <- lchoose(n, m) + c(
+    (n - m) * logSame + m * logDiff + LogFall(k - 1, m),
+    log(k - 1) + log(m) + logSame + (n - 1) * logDiff + LogFall(k - 2, m - 1),
+    log(k - 1) + n * logDiff + LogFall(k - 2, m)
+  )
+  distinct <- c(log(n) + logSame + (n - 1) * logDiff + LogFall(k - 1, n - 1),
+                n * logDiff + LogFall(k - 1, n))
+  # Return:
+  sum(exp(background), exp(distinct))
+}
+
+.StarKernel <- function(n, k, t) {
+  uninf_nonconst_prob_jc(rep(n + 1L, n), seq_len(n), rep(t, n), n, k, 1)
+}
+
+test_that("Informative mass stays exact for hundreds of states (#664)", {
+  star <- Preorder(StarTree(5L))
+  star$edge.length <- rep(0.3, 5)
+  oracle <- .UninformativeMass(star, 4L)
+  expect_equal(.StarUninfNonconst(5, 4, 0.3),
+               oracle[["uninf"]] - oracle[["const"]], tolerance = 1e-12)
+
+  for (case in list(c(20L, 6L), c(12L, 30L), c(100L, 100L), c(171L, 171L),
+                    c(200L, 200L), c(150L, 400L), c(400L, 150L),
+                    c(300L, 1000L), c(800L, 800L))) {
+    n <- case[[1]]
+    k <- case[[2]]
+    for (t in c(0.01, 0.5, 50)) {
+      expect_equal(.StarKernel(n, k, t), .StarUninfNonconst(n, k, t),
+                   tolerance = 1e-10,
+                   info = sprintf("n = %d, k = %d, t = %g", n, k, t))
+    }
+  }
+})
+
+test_that("Saturated resolved trees match the star tree (#664)", {
+  tree <- Preorder(BalancedTree(200L))
+  expect_equal(
+    uninf_nonconst_prob_jc(tree$edge[, 1], tree$edge[, 2],
+                           rep(1000, nrow(tree$edge)), 200L, 200L, 1),
+    .StarUninfNonconst(200, 200, 1000),
+    tolerance = 1e-10
+  )
+})
+
+test_that("Informative likelihood is finite with a huge known k (#664)", {
+  tree <- Preorder(BalancedTree(200L))
+  tree$edge.length <- rep(0.1, nrow(tree$edge))
+  mat <- matrix(rep(0:1, each = 100L), 200L, 1L,
+                dimnames = list(tree$tip.label, NULL))
+  mkd <- MkPrimeData(MatrixToPhyDat(mat), knownStates = c(`1` = 200L))
+  expect_true(is.finite(MkpLogLikelihood(tree, mkd, coding = "informative")))
+})

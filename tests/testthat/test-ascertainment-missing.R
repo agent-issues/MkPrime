@@ -170,7 +170,7 @@ test_that("each character is conditioned on its own observed tips", {
     isNeo <- mkd$type == "neomorphic"
     isTrans <- mkd$type == "transformational"
     # The correction of a transformational character does not move with k'.
-    kPrime <- mkd$kObs
+    kPrime <- ifelse(mkd$type == "known", mkd$known_k, mkd$kObs)
     kPrime[which(isTrans)[1:3]] <- 4L
     for (par in list(c(rl = 0.4, sd = 0, rn = 1.7),
                      c(rl = 2.5, sd = 0.6, rn = 0.5))) {
@@ -220,7 +220,7 @@ test_that("batched masked correction matches per-mask scoring", {
         d$mkd, MkPrime:::.Informable(d$mkd) & d$mkd$type != "transformational")
     }
     isTrans <- d$mkd$type == "transformational"
-    kPrime <- d$mkd$kObs
+    kPrime <- ifelse(d$mkd$type == "known", d$mkd$known_k, d$mkd$kObs)
     kPrime[isTrans] <- rep_len(4:8, sum(isTrans))
     for (sd in c(0, 0.6)) {
       expect_equal(

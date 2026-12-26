@@ -45,6 +45,14 @@ the Mk' model.
 
 For each character, the number of observed states (kObs) is computed by
 counting distinct non-ambiguous states across all taxa.
+
+States are identified by their labels, whatever the order of the \code{phyDat}
+levels; \code{-} and \verb{?} are treated as missing data. A neomorphic character
+labelled other than 0 and 1 takes its lower label as absent, with a warning.
+
+If \code{data} has no \code{index} attribute (for example, after \code{subset()}),
+characters are numbered in the order of its site patterns, each repeated
+according to its \code{weight}.
 }
 \examples{
 \dontrun{

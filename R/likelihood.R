@@ -25,7 +25,8 @@
 #' so the correction does not change with `kPrime`.
 #'
 #' @references \insertAllCited{}
-#' @param tree A `phylo` object (from ape). Must be unrooted or rooted.
+#' @param tree A `phylo` object (from ape), rooted or unrooted, in which every
+#'   internal node has at least two children.
 #'   Its tip labels must be the taxa of `mkd`, in any order.
 #' @param mkd A `MkPrimeData` object.
 #' @param kPrime Integer vector of length `mkd$nChar`. The assumed true number
@@ -80,6 +81,13 @@ MkpLogLikelihood <- function(tree, mkd,
   if (!inherits(mkd, "MkPrimeData")) {
     cli::cli_abort("{.arg mkd} must be a {.cls MkPrimeData} object.")
   }
+  # The ascertainment kernels size their buffers for at most 2 * nTip - 1 nodes.
+  if (is.na(.PolytomyCount(tree))) {
+    cli::cli_abort(c(
+      "{.arg tree} has an internal node with a single child.",
+      "i" = "Remove such nodes with {.code ape::collapse.singles(tree)}."
+    ))
+  }
   edgeLength <- tree$edge.length
   if (length(edgeLength) != nrow(tree$edge) ||
       !all(is.finite(edgeLength) & edgeLength >= 0)) {
@@ -106,6 +114,9 @@ MkpLogLikelihood <- function(tree, mkd,
     tree <- TreeTools::RenumberTips(tree, dataTaxa)
   }
 
+  if (!is.null(kPrime)) {
+    kPrime <- .CheckKPrime(kPrime, mkd)
+  }
   if (coding == "informative") {
     if (!is.null(kPrime)) kPrime <- kPrime[.Informable(mkd)]
     mkd <- .DropUninformable(mkd)
@@ -125,9 +136,47 @@ MkpLogLikelihood <- function(tree, mkd,
   # preorder invariant via .InitState() and all topology proposals.
   tree <- TreeTools::Preorder(tree)
 
-  .MkpLogLikelihood(tree, mkd, kPrime, rate_loss, rate_log_sd,
-                    nCat, coding, rate_neo, relabel, model, p, kprimeAlpha,
-                    kprimeBeta)
+  logLik <- .MkpLogLikelihood(tree, mkd, kPrime, rate_loss, rate_log_sd,
+                              nCat, coding, rate_neo, relabel, model, p,
+                              kprimeAlpha, kprimeBeta)
+  # Rounding costs the correction a relative error near 1e-16 / tree length.
+  if (coding != "none" && (sum(edgeLength) < 1e-12 || is.nan(logLik) ||
+                           isTRUE(logLik == Inf))) {
+    cli::cli_abort(c(
+      "The likelihood is undefined under {.code coding = \"{coding}\"}.",
+      "x" = "Its ascertainment correction divides by the probability of
+             retaining a character, which is too close to zero for machine
+             precision.",
+      "i" = "Are the edge lengths of {.arg tree} vanishingly small?"
+    ))
+  }
+  # Return:
+  logLik
+}
+
+
+# Checks that kPrime gives each character a state count its type allows, and
+# returns it as integer.
+.CheckKPrime <- function(kPrime, mkd) {
+  k <- if (is.numeric(kPrime)) suppressWarnings(as.integer(kPrime))
+  if (length(k) != mkd$nChar || anyNA(k) || any(k != kPrime)) {
+    cli::cli_abort(
+      "{.arg kPrime} must give one whole number per character
+      ({mkd$nChar} in {.arg mkd})."
+    )
+  }
+  bad <- which(ifelse(mkd$type == "transformational", k < mkd$kObs,
+                      k != ifelse(mkd$type == "known", mkd$known_k, 2L)))
+  if (length(bad)) {
+    cli::cli_abort(c(
+      "{.arg kPrime} is invalid for character{cli::qty(length(bad))}{?s} {bad}.",
+      "i" = "It must be 2 for neomorphic characters, the known k for known
+             characters, and at least the observed state count for
+             transformational characters."
+    ))
+  }
+  # Return:
+  k
 }
 
 # Internal fast-path likelihood — no validation, no reorder.

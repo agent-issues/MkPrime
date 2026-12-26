@@ -209,3 +209,97 @@ test_that(".DropUninformable reports the user's column numbers", {
   expect_message(.DropUninformable(mkd), "column 4", fixed = TRUE)
   expect_equal(.DropUninformable(mkd)$orig_col, 2L)
 })
+
+# ===== State labels and site patterns =====
+
+.LabelMatrix <- function(...) {
+  mat <- cbind(...)
+  dimnames(mat) <- list(paste0("t", seq_len(nrow(mat))), NULL)
+  mat
+}
+
+.ReorderLevels <- function(pd, labels) {
+  cols <- match(labels, attr(pd, "levels"))
+  attr(pd, "contrast") <- attr(pd, "contrast")[, cols, drop = FALSE]
+  attr(pd, "levels") <- labels
+  pd
+}
+
+test_that("State codes follow labels, not the order of `levels` (#594)", {
+  pd <- MatrixToPhyDat(.LabelMatrix(c(0, 0, 0, 1, 1), c(0, 1, 2, 2, 1),
+                                    c(1, 2, 2, 1, 1)))
+  shuffled <- .ReorderLevels(pd, c("2", "1", "0"))
+  mkd <- MkPrimeData(pd, neomorphic = 1L)
+  mkdShuffled <- MkPrimeData(shuffled, neomorphic = 1L)
+  expect_identical(unname(mkdShuffled$matrix[, 1]), c(0L, 0L, 0L, 1L, 1L))
+  expect_identical(mkdShuffled$matrix, mkd$matrix)
+  expect_identical(.DataFingerprint(mkdShuffled), .DataFingerprint(mkd))
+  expect_identical(AutoDetectNeomorphic(shuffled), 1L)
+
+  tree <- ape::read.tree(
+    text = "((t1:0.1,t2:0.2):0.1,t3:0.2,(t4:0.1,t5:0.3):0.1);")
+  LogLik <- function(x) {
+    MkpLogLikelihood(tree, x, rate_loss = 3, coding = "none")
+  }
+  expect_identical(LogLik(mkdShuffled), LogLik(mkd))
+})
+
+test_that("Numeric state labels rank by value, ahead of others (#594)", {
+  pd <- MatrixToPhyDat(.LabelMatrix(c(0, 1, 2, 2, 1)))
+  attr(pd, "levels") <- c("2", "10", "x")
+  expect_identical(unname(.PhyDatToIntMatrix(pd)[, 1]), c(0L, 1L, 2L, 2L, 1L))
+  attr(pd, "levels") <- c("x", "10", "2")
+  expect_identical(unname(.PhyDatToIntMatrix(pd)[, 1]), c(2L, 1L, 0L, 0L, 1L))
+})
+
+test_that("`?` listed among `levels` is missing data, not a state (#594)", {
+  pd <- MatrixToPhyDat(.LabelMatrix(c("?", "0", "0", "1", "1")))
+  contrast <- cbind(attr(pd, "contrast")[, c("0", "1")], 0)
+  contrast[attr(pd, "allLevels") == "?", ] <- c(0, 0, 1)
+  attr(pd, "contrast") <- contrast
+  attr(pd, "levels") <- c("0", "1", "?")
+  mkd <- MkPrimeData(pd)
+  expect_identical(unname(mkd$kObs), 2L)
+  expect_identical(unname(mkd$matrix[, 1]), c(NA, 0L, 0L, 1L, 1L))
+  expect_identical(AutoDetectNeomorphic(pd), 1L)
+})
+
+test_that("Neomorphic characters not labelled 0 and 1 raise a warning (#594)", {
+  pd <- MatrixToPhyDat(.LabelMatrix(rep(0, 5), c(1, 2, 1, 2, 2),
+                                    c(0, 1, 0, 1, 1), c(0, 0, 2, 2, 2)))
+  expect_warning(
+    expect_warning(MkPrimeData(pd, neomorphic = 2:4), "invariant"),
+    "characters 2 and 4 .*other than"
+  )
+  expect_warning(
+    expect_no_warning(MkPrimeData(pd, neomorphic = 3L), message = "other than"),
+    "invariant"
+  )
+})
+
+test_that("Patterns expand by weight when `index` is absent (#596)", {
+  pd <- MatrixToPhyDat(.LabelMatrix(c(0, 0, 1, 1), c(0, 1, 0, 1),
+                                    c(0, 0, 1, 1)))
+  full <- MkPrimeData(pd)$matrix
+  attr(pd, "index") <- NULL
+  expect_identical(MkPrimeData(pd)$matrix, full[, c(1, 3, 2)])
+  attr(pd, "weight") <- c(1, 4)
+  expect_identical(MkPrimeData(pd)$matrix, full[, c(1, 2, 2, 2, 2)])
+  attr(pd, "weight") <- c(0L, 2L)
+  expect_identical(MkPrimeData(pd)$matrix, full[, c(2, 2)])
+})
+
+test_that("Unusable pattern weights raise clear errors (#596)", {
+  pd <- MatrixToPhyDat(.LabelMatrix(c(0, 0, 1, 1), c(0, 1, 0, 1),
+                                    c(0, 0, 1, 1)))
+  altered <- pd
+  attr(altered, "weight") <- c(5L, 1L)
+  expect_error(MkPrimeData(altered), "disagree")
+  expect_error(AutoDetectNeomorphic(altered), "disagree")
+
+  attr(pd, "index") <- NULL
+  for (weight in list(c(1.5, 1), c(-1, 1), c(NA, 1), 1L, NULL)) {
+    attr(pd, "weight") <- weight
+    expect_error(MkPrimeData(pd), "whole-number")
+  }
+})

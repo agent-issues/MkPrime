@@ -20,6 +20,14 @@
 #' For each character, the number of observed states (kObs) is computed by
 #' counting distinct non-ambiguous states across all taxa.
 #'
+#' States are identified by their labels, whatever the order of the `phyDat`
+#' levels; `-` and `?` are treated as missing data. A neomorphic character
+#' labelled other than 0 and 1 takes its lower label as absent, with a warning.
+#'
+#' If `data` has no `index` attribute (for example, after `subset()`),
+#' characters are numbered in the order of its site patterns, each repeated
+#' according to its `weight`.
+#'
 #' @return An object of class `"MkPrimeData"`, a list with components:
 #' \describe{
 #'   \item{matrix}{Character matrix (nTip x nChar), character states as integers
@@ -157,6 +165,8 @@ MkPrimeData <- function(data,
     }
   }
 
+  .WarnNeomorphicLabels(data, origCol[neomorphic])
+
   # Classify characters
   type <- rep("transformational", nChar)
   type[neomorphic] <- "neomorphic"
@@ -188,6 +198,26 @@ MkPrimeData <- function(data,
 
   mkd$partitions <- .BuildPartitions(mkd)
   mkd
+}
+
+
+.WarnNeomorphicLabels <- function(data, neomorphic) {
+  if (!length(neomorphic)) {
+    return(invisible())
+  }
+  labels <- .StateLabels(data)
+  codes <- .PhyDatToIntMatrix(data, remap = FALSE)
+  odd <- neomorphic[vapply(neomorphic, function(j) {
+    !all(labels[codes[, j] + 1L] %in% c("0", "1", NA))
+  }, logical(1))]
+  if (length(odd)) {
+    cli::cli_warn(c(
+      "Neomorphic character{cli::qty(length(odd))}{?s} {.val {odd}}
+      {cli::qty(length(odd))}{?has/have} states other than 0 (absent) and
+      1 (present).",
+      "i" = "The lower label is treated as absent."
+    ))
+  }
 }
 
 
@@ -279,9 +309,7 @@ AutoDetectNeomorphic <- function(data) {
     cli::cli_abort("{.arg data} must be a {.cls phyDat} object.")
   }
   mat <- .PhyDatToIntMatrix(data, remap = FALSE)
-  # Real levels (gap excluded) — matches the 0-based indexing in .PhyDatToIntMatrix
-  lvls <- attr(data, "levels")
-  lvls <- lvls[lvls != "-"]
+  lvls <- .StateLabels(data)
   neo <- integer(0)
   for (j in seq_len(ncol(mat))) {
     states <- unique(mat[, j])
@@ -297,37 +325,68 @@ AutoDetectNeomorphic <- function(data) {
 }
 
 
+# Labels of the real states, in the order .PhyDatToIntMatrix() codes them:
+# numbers by value, then other labels alphabetically in every locale. The order
+# of `levels` carries no meaning, and "-" or "?" may be listed there.
+.StateLabels <- function(data) {
+  labels <- setdiff(attr(data, "levels"), c("-", "?", NA))
+  value <- suppressWarnings(as.numeric(labels))
+  # Return:
+  labels[order(value, labels, method = "radix")]
+}
+
+
+# The site pattern of each character.
+.PatternIndex <- function(data) {
+  index <- attr(data, "index")
+  weight <- attr(data, "weight")
+  nr <- attr(data, "nr")
+  if (is.null(index)) {
+    if (length(weight) != nr || !is.numeric(weight) ||
+        !all(is.finite(weight) & weight >= 0 & weight == round(weight))) {
+      cli::cli_abort(c(
+        "{.arg data} needs a non-negative, whole-number {.field weight} for
+        each of its {nr} site pattern{?s}.",
+        "i" = "It has no {.field index} attribute to give the pattern of each
+               character."
+      ))
+    }
+    return(rep(seq_len(nr), weight))
+  }
+  if (!is.null(weight) &&
+      !isTRUE(all.equal(as.numeric(weight), as.numeric(tabulate(index, nr))))) {
+    cli::cli_abort(c(
+      "The {.field weight} and {.field index} attributes of {.arg data}
+      disagree on how often each site pattern occurs.",
+      "i" = "To use the weights, remove the index with
+             {.code attr(data, \"index\") <- NULL}; characters are then
+             numbered in pattern order."
+    ))
+  }
+  # Return:
+  index
+}
+
+
 # Convert phyDat to an integer matrix (0-indexed states, NA for ambiguous)
 #
 # Each row is a taxon, each column is a character. States are integers
-# 0, 1, ..., k-1 for the real data levels. Ambiguous states (e.g. "?") and
-# the gap character ("-") are NA.
-#
-# Some phyDat objects (e.g. from TreeTools::ReadAsPhyDat) include "-" as a
-# genuine entry in `levels`, where its contrast row maps to a single column
-# rather than to all columns. This makes "-" look like a real state (state 0)
-# and shifts all actual states up by one, causing out-of-bounds access in the
-# C++ pruning code. We handle this by building an explicit mapping from
-# contrast column to clean 0-based state, excluding the gap character.
+# 0, 1, ..., k-1, indexing .StateLabels(). Ambiguous states (e.g. "?") and
+# the gap character ("-") are NA, even where `levels` lists them and their
+# contrast row thus maps to a single column.
 #
 # With `remap = FALSE` the per-column contiguity remap is skipped, so state
 # codes index the real levels and keep their labels.
 .PhyDatToIntMatrix <- function(data, remap = TRUE) {
   contrast  <- attr(data, "contrast")
   levels    <- attr(data, "levels")
-  weight    <- attr(data, "weight")
-  index     <- attr(data, "index")
+  index     <- .PatternIndex(data)
   nr        <- attr(data, "nr")
   taxa      <- names(data)
   nTip      <- length(taxa)
 
-  # Real data levels: exclude the gap character "-"
-  realMask <- levels != "-"
-  realCols <- which(realMask)          # 1-indexed positions in `levels`
-
-  # Map: contrast column index (1-based) -> clean 0-based state, NA for gap
-  colToState <- rep(NA_integer_, length(levels))
-  colToState[realCols] <- seq_along(realCols) - 1L
+  # Map: contrast column index (1-based) -> 0-based state, NA for "-" and "?"
+  colToState <- match(levels, .StateLabels(data)) - 1L
 
   # For each allLevel row in the contrast matrix, determine if it resolves to
   # a single real state (exactly one 1 in a real column) or is ambiguous/gap
