@@ -13,6 +13,7 @@
 #' is polled from TSV log files written to the chosen log directory.
 #' Use the "Reconnect" button to re-attach to a running job after
 #' restarting the app.
+#' A relative log directory is resolved against the working directory.
 #'
 #' ## Required packages
 #'
@@ -37,5 +38,8 @@ EasyMkPrime <- function() {
          paste0('"', missing, '"', collapse = ", "), ")",
          call. = FALSE)
   }
+  # The app runs from its own folder
+  oldOpts <- options(MkPrime.guiBaseDir = getwd())
+  on.exit(options(oldOpts))
   shiny::runApp(system.file("MkPrime", package = "MkPrime"))
 }

@@ -103,7 +103,7 @@ server <- function(input, output, session) {
       rv$data <- TreeTools::ReadAsPhyDat(input$dataFile$datapath)
       showNotification(
         sprintf("Loaded: %d taxa, %d characters",
-                length(rv$data), attr(rv$data, "nr")),
+                length(rv$data), sum(attr(rv$data, "weight"))),
         type = "message"
       )
     }, error = function(e) {
@@ -116,7 +116,7 @@ server <- function(input, output, session) {
     req(rv$data)
     tags$p(class = "text-muted small mt-1",
       sprintf("%d taxa \u00b7 %d characters",
-              length(rv$data), attr(rv$data, "nr"))
+              length(rv$data), sum(attr(rv$data, "weight")))
     )
   })
 
@@ -128,13 +128,10 @@ server <- function(input, output, session) {
       rv$tree <- read_tree_safe(input$treeFile$datapath,
                                 input$treeFile$name)
     }, error = function(e) {
+      rv$tree <- NULL
       showNotification(paste("Tree error:", conditionMessage(e)),
                        type = "error")
     })
-  })
-
-  observeEvent(input$treeSource, {
-    if (input$treeSource == "random") rv$tree <- NULL
   })
 
   # ---- Bayesian module -------------------------------------------------------
@@ -143,27 +140,19 @@ server <- function(input, output, session) {
     "bayes",
     dataset   = reactive(rv$data),
     startTree = reactive({
-      if (isTRUE(input$treeSource == "upload")) rv$tree else NULL
+      if (!isTRUE(input$treeSource == "upload")) return(NULL)
+      if (is.null(rv$tree)) {
+        stop("Upload a readable starting tree, or choose \"Random\".")
+      }
+      rv$tree
     })
   )
 
-  # ---- Read full posterior from disk when analysis is complete ---------------
+  # ---- Posterior of a completed or stopped run -------------------------------
 
   posterior <- reactive({
-    req(module$status() == "done")
-    jf <- module$jobFile()
-    req(!is.null(jf))
-    resultFile <- file.path(dirname(jf), "result.rds")
-    if (!file.exists(resultFile)) return(NULL)
-    result <- tryCatch(readRDS(resultFile), error = function(e) NULL)
-    if (is.null(result)) return(NULL)
-    # Streaming mode: RunMkPrime writes samples to TSV log files and returns
-    # an MkPosterior with an empty $samples matrix.  Reload from disk so that
-    # plot() and summary() work normally.
-    if (!is.null(result$logFile) && nrow(result$samples) == 0L) {
-      samp <- tryCatch(ReadMkLog(result$logFile), error = function(e) NULL)
-      if (!is.null(samp)) result$samples <- samp
-    }
+    result <- req(module$result())
+    validate(need(NROW(result$samples) > 0, "No samples were saved."))
     result
   })
 

@@ -21,8 +21,9 @@ A named list of reactives:
 \describe{
 \item{\code{jobFile}}{Path to \code{job.rds} for the current or most recent
 run, or \code{NULL} if no run has been started.}
-\item{\code{trees}}{A \code{multiPhylo} of post-burnin trees when the run is
-complete, otherwise \code{NULL}.}
+\item{\code{trees}}{A \code{multiPhylo} of sampled trees once the run has
+completed or been stopped, otherwise \code{NULL}.}
+\item{\code{result}}{The corresponding \code{MkPosterior} object, or \code{NULL}.}
 \item{\code{status}}{Character scalar: \code{"idle"}, \code{"running"},
 \code{"stopping"}, \code{"done"}, \code{"cancelled"}, or \code{"error"}.}
 }

@@ -18,7 +18,7 @@
   dir <- withr::local_tempdir(.local_envir = envir)
   # The job may still hold its log files when the directory is removed
   script <- file.path(dir, "mkp_run.R")
-  writeLines(c('writeLines("up", "started.txt")', "Sys.sleep(120)"), script)
+  writeLines("Sys.sleep(120)", script)
   list(dir = dir, script = script)
 }
 
@@ -121,6 +121,17 @@ test_that("A real job outlives its handle and still obeys Stop", {
       expect_true(rv$status %in% c("stopping", "cancelled"))
       expect_true(.WaitFor(function() !.PidIsAlive(pid)))
       expect_identical(.MkDoneReason(dir), "cancelled")
+
+      session$elapse(5000)
+      expect_equal(rv$status, "cancelled")
+      result <- session$getReturned()$result()
+      expect_gt(nrow(result$samples), 0L)
+      expect_s3_class(session$getReturned()$trees(), "multiPhylo")
+      grDevices::pdf(NULL)
+      expect_prints(summary(result))
+      expect_no_error(plot(result))
+      expect_no_error(ape::consensus(session$getReturned()$trees(), p = 0.5))
+      grDevices::dev.off()
     }
   )
 })
