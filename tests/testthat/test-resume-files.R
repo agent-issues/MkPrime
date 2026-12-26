@@ -1,5 +1,5 @@
 # Which files a resume reads and writes: copied or moved checkpoints (#586),
-# lost files (#588) and rewinding to the checkpoint (#676).
+# lost files (#588) and rewinding to the checkpoint (#676, #590).
 skip_under_memcheck()
 
 ResumeData <- function() {
@@ -365,4 +365,72 @@ test_that("a resume rewinds the log and trees to its checkpoint (#676)", {
                    seq.int(505L, 2000L, by = 5L))
   expect_identical(NTrees(file.path(dir, "run_trees.nwk")), 300L)
   expect_length(res$trees, 300L)
+})
+
+test_that("a resume whose log has lost samples is refused (#590)", {
+  d <- ResumeData()
+  dir <- withr::local_tempdir()
+  set.seed(14)
+  ckp <- StartJob(d, dir, nRuns = 1L)
+  log <- file.path(dir, "run.log")
+  writeLines(head(readLines(log), -60L), log)
+  before <- Snapshot(dir)
+  expect_error(Resume(ckp, d, 1500L), "run\\.log")
+  expect_identical(Snapshot(dir), before)
+
+  # The way out that the message offers.
+  file.rename(log, file.path(dir, "kept.log"))
+  expect_warning(res <- Resume(ckp, d, 1500L), "tree files are kept")
+  expect_equal(res$nSamples, 100L)
+})
+
+test_that(".TruncateLogToN refuses a log shorter than its checkpoint (#590)", {
+  tf <- withr::local_tempfile(fileext = ".log")
+  writeLines(c("Sample\tA\tB", "1\t0.1\t0.2"), tf)
+  cat("2\t0.3", file = tf, append = TRUE)
+  before <- tools::md5sum(tf)
+  expect_error(.TruncateLogToN(tf, 5L), "1 row.*recorded 5")
+  # Even the torn row, which could be all there is to recover, stays.
+  expect_identical(tools::md5sum(tf), before)
+})
+
+test_that("a rewind that cannot finish leaves the file whole (#590)", {
+  dir <- withr::local_tempdir()
+  log <- file.path(dir, "run.log")
+  nwk <- file.path(dir, "run.nwk")
+  writeLines(c("Sample\tA", "1\t0.1", "2\t0.3"), log)
+  writeLines(rep("(a,b,c);", 3L), nwk)
+  before <- tools::md5sum(c(log, nwk))
+  # Nothing can be written beside the files.
+  dir.create(paste0(log, ".tmp"))
+  dir.create(paste0(nwk, ".tmp"))
+  expect_error(.TruncateLogToN(log, 1L), "Could not replace")
+  expect_error(.TruncateTreeToN(nwk, 2L), "Could not replace")
+  expect_error(.TruncateTreeToN(nwk, 0L), "Could not replace")
+  cat("junk", file = nwk, append = TRUE)
+  before[2] <- tools::md5sum(nwk)
+  expect_error(.TruncateTreeToN(nwk, 3L), "Could not replace")
+  cat("3\t0", file = log, append = TRUE)
+  before[1] <- tools::md5sum(log)
+  expect_error(.DropTornRow(log), "Could not replace")
+  expect_identical(tools::md5sum(c(log, nwk)), before)
+
+  unlink(paste0(c(log, nwk), ".tmp"), recursive = TRUE)
+  expect_warning(.TruncateLogToN(log, 1L), "incomplete final row")
+  .TruncateTreeToN(nwk, 2L)
+  expect_identical(readLines(log), c("Sample\tA", "1\t0.1"))
+  expect_identical(readLines(nwk), rep("(a,b,c);", 2L))
+  expect_setequal(list.files(dir), c("run.log", "run.nwk"))
+})
+
+test_that("a rewind keeps a symbolic link to the log (#590)", {
+  skip_on_os("windows")
+  dir <- withr::local_tempdir()
+  target <- file.path(dir, "target.log")
+  link <- file.path(dir, "run.log")
+  writeLines(c("Sample\tA", "1\t0.1", "2\t0.3"), target)
+  file.symlink(target, link)
+  .TruncateLogToN(link, 1L)
+  expect_identical(Sys.readlink(link), target)
+  expect_length(readLines(target), 2L)
 })

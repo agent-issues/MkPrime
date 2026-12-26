@@ -174,7 +174,7 @@ in the returned \code{MkPosterior} object regardless.}
 
 \item{logFile}{Path to write a tab-separated scalar parameter log
 (Tracer-compatible). \code{NULL} (default) keeps all samples in memory only.
-If the path has no file extension, \code{.log} is appended automatically.
+\code{.log} is appended unless the path already ends in it.
 When set, samples are flushed to disk in batches of \code{bufferSize}, so the
 file can be opened in Tracer during the run.
 For multiple runs (\code{nRuns > 1}), separate files are created automatically
