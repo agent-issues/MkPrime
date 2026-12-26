@@ -9,6 +9,7 @@
 .tracePlotEnv$lastIter <- 0L
 .tracePlotEnv$warmupLogPost <- NULL  # list of numeric vectors (one per run)
 .tracePlotEnv$warmupIter    <- NULL  # integer vector of warmup iters
+.tracePlotEnv$lastCall      <- NULL  # `proc.time()` of the previous call
 
 #' Reset the ESS history used by [MkpTracePlot()]
 #'
@@ -132,11 +133,16 @@ MkpTracePlot <- function(info) {
     identical(info$phase, "Warmup") ||
     identical(info$phase, "Tuning")
   newRunDetected <- info$iter <= .tracePlotEnv$lastIter
-  if (inNonSample || newRunDetected) {
+  # A later job may first report at a higher iteration, but it began after the
+  # previous call
+  now <- proc.time()[["elapsed"]]
+  newJob <- isTRUE(now - info$elapsed > .tracePlotEnv$lastCall)
+  .tracePlotEnv$lastCall <- now
+  if (inNonSample || newRunDetected || newJob) {
     .ResetEssHistory()
   }
   # Warmup trace accumulates across callbacks; only reset on new run
-  if (newRunDetected) {
+  if (newRunDetected || newJob) {
     .ResetWarmupHistory()
   }
 
@@ -258,7 +264,10 @@ MkpTracePlot <- function(info) {
   logArg <- if (useLog) "y" else ""
 
   ylim <- range(allVals, na.rm = TRUE)
-  if (diff(ylim) == 0) ylim <- ylim + c(-1, 1)
+  if (diff(ylim) == 0) {
+    ylim <- if (useLog) ylim * c(0.5, 2) else ylim + c(-1, 1)
+  }
+  xlim <- c(1, max(unlist(lapply(runSamples, nrow))))
 
   first <- TRUE
   for (run in seq_len(nRuns)) {
@@ -279,7 +288,7 @@ MkpTracePlot <- function(info) {
     col <- if (nRuns > 1L) colors[run] else colors[1]
 
     if (first) {
-      plot(iters, vals, type = "l", col = col, ylim = ylim,
+      plot(iters, vals, type = "l", col = col, xlim = xlim, ylim = ylim,
            log = logArg,
            main = param, xlab = "sample", ylab = "",
            cex.main = 0.95, las = 1)
@@ -680,10 +689,13 @@ MkpWatchLog <- function(logFiles,
 
   # Compute total samples and last iteration for the title
   totalSamples <- sum(vapply(matList, nrow, integer(1L)))
-  lastIter     <- max(vapply(matList, function(m) {
-    rn <- suppressWarnings(as.integer(rownames(m)))
-    if (all(is.na(rn))) 0L else max(rn, na.rm = TRUE)
-  }, integer(1L)))
+  xList <- lapply(matList, function(m) {
+    iters <- suppressWarnings(as.numeric(rownames(m)))
+    if (all(is.na(iters))) seq_len(nrow(m)) else iters
+  })
+  allIters <- unlist(xList)
+  xlim <- if (length(allIters)) range(allIters, na.rm = TRUE) else c(0, 0)
+  lastIter <- xlim[[2]]
 
   for (param in params) {
     # Collect all values for y-axis range
@@ -699,17 +711,16 @@ MkpWatchLog <- function(logFiles,
     first <- TRUE
     for (run in seq_len(nRuns)) {
       m <- matList[[run]]
-      if (!param %in% colnames(m)) next
+      if (!param %in% colnames(m) || nrow(m) == 0L) next
       vals <- m[, param]
-      iters <- suppressWarnings(as.numeric(rownames(m)))
-      if (all(is.na(iters))) iters <- seq_along(vals)
+      iters <- xList[[run]]
 
       col <- if (nRuns > 1L) colors[run] else colors[1L]
       if (first) {
-        plot(iters, vals, type = "l", col = col, ylim = ylim,
+        plot(iters, vals, type = "l", col = col, xlim = xlim, ylim = ylim,
              main = param, xlab = "iter", ylab = "",
              cex.main = 0.95, las = 1)
-        if (!is.null(warmup) && warmup > min(iters))
+        if (!is.null(warmup) && warmup > xlim[[1]])
           abline(v = warmup, lty = 2, col = "grey60")
         first <- FALSE
       } else {
@@ -721,7 +732,7 @@ MkpWatchLog <- function(logFiles,
   # Overall title
   mtext(
     sprintf("iter %s  |  %d sample%s  |  %s",
-            format(lastIter, big.mark = ","),
+            format(lastIter, big.mark = ",", scientific = FALSE),
             totalSamples,
             if (totalSamples == 1L) "" else "s",
             format(Sys.time(), "%H:%M:%S")),

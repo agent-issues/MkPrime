@@ -66,7 +66,7 @@
 #' @useDynLib MkPrime, .registration = TRUE
 #' @importFrom Rcpp sourceCpp
 #' @importFrom Rdpack reprompt
-#' @importFrom graphics abline lines mtext par plot.new title
+#' @importFrom graphics abline axis lines mtext par plot.new title
 #' @importFrom stats cor dbeta dexp dgamma dlnorm dnorm fft median na.omit
 #' @importFrom stats nextn plogis qlogis qnorm quantile rbeta rnorm runif sd
 #' @importFrom stats var

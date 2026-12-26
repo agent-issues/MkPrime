@@ -19,12 +19,16 @@ SetBurnin <- function(posterior, burnin) {
     cli::cli_abort("{.arg posterior} must be an {.cls MkPosterior} object.")
   }
 
+  if (!is.numeric(burnin) || length(burnin) != 1L || !is.finite(burnin) ||
+      burnin < 0) {
+    cli::cli_abort("{.arg burnin} must be a single finite, non-negative number.")
+  }
+
   nPerRun <- .MinPerRunSamples(.ResolveSamples(posterior))
 
   if (burnin < 1) {
     burnin <- floor(burnin * nPerRun)
   }
-  burnin <- as.integer(burnin)
 
   if (nPerRun == 0L) {
     cli::cli_warn(c(
@@ -35,14 +39,13 @@ SetBurnin <- function(posterior, burnin) {
     return(posterior)
   }
 
-  if (burnin < 0L) burnin <- 0L
   if (burnin >= nPerRun) {
     cli::cli_abort(
       "Burnin ({burnin}) must be less than the number of per-run samples ({nPerRun})."
     )
   }
 
-  posterior$burnin <- burnin
+  posterior$burnin <- as.integer(burnin)
   posterior
 }
 
@@ -255,10 +258,30 @@ AutoBurnin <- function(posterior,
   # per run, so a run's own values take precedence over the job's.
   thin     <- posterior[["thin"]] %||% posterior$mcmc$thin %||% 1L
   treeThin <- posterior[["treeThin"]] %||% thin
-  TreeBurnin <- function(run = NULL) {
+  TreeBurnin <- function(samples, nTree, run = NULL) {
     runThin     <- run[["thin"]] %||% thin
     runTreeThin <- run[["treeThin"]] %||% treeThin
     treeEvery   <- max(1L, as.integer(runTreeThin / runThin))
+    # Logged samples are named by iteration, which dates the change of thin
+    iters <- suppressWarnings(as.numeric(rownames(samples)))
+    startThin     <- posterior$mcmc[["thin"]]
+    startTreeThin <- posterior$mcmc[["treeThin"]]
+    startEvery <- if (is.numeric(startThin) && is.numeric(startTreeThin)) {
+      startTreeThin / startThin
+    }
+    if (length(iters) && length(startEvery) == 1L && startEvery != treeEvery) {
+      row <- seq_along(iters)
+      atStart <- cumprod(iters == iters[[1]] + (row - 1) * startThin)
+      Dated <- function(s) row %% ifelse(row <= s, startEvery, treeEvery) == 0
+      treeRow <- Dated(sum(atStart))
+      # The first row at the new thin may also follow on at the old
+      earlier <- Dated(sum(atStart) - 1)
+      if (isTRUE(sum(earlier) == nTree)) treeRow <- earlier
+      # A killed run may have written trees beyond its last logged row
+      if (isTRUE(sum(treeRow) <= nTree)) {
+        return(sum(treeRow[seq_len(min(bi, length(row)))]))
+      }
+    }
     as.integer(floor(bi / treeEvery))
   }
 
@@ -281,7 +304,8 @@ AutoBurnin <- function(posterior,
 
     filteredRuns <- lapply(posterior$per_run, function(r) {
       keep <- .KeepAfter(bi, nrow(r$samples))
-      treeKeep <- .KeepAfter(TreeBurnin(r), length(r$trees))
+      treeBi <- TreeBurnin(r$samples, length(r$trees), r)
+      treeKeep <- .KeepAfter(treeBi, length(r$trees))
       list(
         samples = r$samples[keep, , drop = FALSE],
         trees = r$trees[treeKeep],
@@ -299,7 +323,8 @@ AutoBurnin <- function(posterior,
     )
   } else {
     keep <- .KeepAfter(bi, nrow(posterior$samples))
-    treeKeep <- .KeepAfter(TreeBurnin(), length(posterior$trees))
+    treeBi <- TreeBurnin(posterior$samples, length(posterior$trees))
+    treeKeep <- .KeepAfter(treeBi, length(posterior$trees))
     list(
       samples = posterior$samples[keep, , drop = FALSE],
       trees = posterior$trees[treeKeep],
