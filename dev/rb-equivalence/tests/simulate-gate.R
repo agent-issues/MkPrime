@@ -13,6 +13,12 @@
 # One test alone, on many more replicates:
 #   splits-null  30 splits, autocorrelated; MkPrime ESS ~400, RevBayes ~7000
 #   splits-power the same, one split differing by the tolerance (0.125)
+#   splits-slow  one split of frequency 0.1 on which MkPrime mixes badly (true
+#                ESS 50), among 30: false-FAIL rate
+#   splits-rare  a split at 0.125 in MkPrime (true ESS 20) and 0 in RevBayes:
+#                how often is it called PASS?
+#   splits-tail  20 common and 200 rare splits (frequency 0.0005 to 0.05), ESS ~600
+#                in both samplers: does the rare tail block a PASS?
 #   scale-<d>    d in normal, t3, logexp: autocorrelated, equal spreads
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -95,16 +101,39 @@ CellVerdict <- function() {
 
 # --- One test alone --------------------------------------------------------
 
+SplitRuns <- function(p, n, rho) lapply(1:2, function(i) {
+  hits <- Map(function(freq, stay) which(Sticky(n, c(freq, 1 - freq), stay) == 1L),
+              p, rho)
+  list(n = n, hits = stats::setNames(hits, paste0("s", seq_along(p))))
+})
+
+# One slowly mixing split among 29 that mix well.
+SlowVerdict <- function(mkFreq, rbFreq, trueEss) {
+  p <- rep(0.5, 30)
+  slow <- (4000 - trueEss) / (4000 + trueEss)
+  test <- SplitFreqTest(list(
+    mk = SplitRuns(replace(p, 1, mkFreq), 2000L, c(slow, rep(0, 29))),
+    rb = SplitRuns(replace(p, 1, rbFreq), 2000L, 0)
+  ), alpha = 0.05 / 3)
+  i <- match("s1", test$split)
+  c(fail = test$shifted[[i]], weak = test$underpowered[[i]],
+    seen = test$mkp_freq[[i]] > 0)
+}
+
+TailVerdict <- function() {
+  p <- c(runif(20, 0.08, 0.92), exp(runif(200, log(0.0005), log(0.05))))
+  Runs <- function() SplitRuns(p, 2000L, 0.74)
+  test <- SplitFreqTest(list(mk = Runs(), rb = Runs()), alpha = 0.05 / 3)
+  c(fail = any(test$shifted), common = any(test$underpowered & test$tested),
+    rare = any(test$underpowered & !test$tested))
+}
+
 SplitVerdict <- function(difference) {
   p <- runif(30, 0.08, 0.92)
   p[[1]] <- 0.5
-  Runs <- function(p, n, rho) lapply(1:2, function(i) {
-    vapply(p, function(freq) Sticky(n, c(freq, 1 - freq), rho) == 1L, logical(n))
-  })
-  named <- function(runs) lapply(runs, `colnames<-`, paste0("s", seq_along(p)))
   mkP <- replace(p, 1, 0.5 + difference)
-  test <- SplitFreqTest(list(mk = named(Runs(mkP, 2000L, 0.82)),
-                             rb = named(Runs(p, 5000L, 0.18))), alpha = 0.05 / 3)
+  test <- SplitFreqTest(list(mk = SplitRuns(mkP, 2000L, 0.82),
+                             rb = SplitRuns(p, 5000L, 0.18)), alpha = 0.05 / 3)
   c(fail = any(test$shifted), first = test$shifted[[1]],
     weak = any(test$underpowered))
 }
@@ -117,7 +146,22 @@ ScaleVerdict <- function(shape) {
   ScaleShiftTest(Runs(), Runs(), nTests = 15L)$z
 }
 
-if (startsWith(scenario, "splits-")) {
+if (scenario %in% c("splits-slow", "splits-rare")) {
+  out <- if (scenario == "splits-slow") {
+    replicate(reps, SlowVerdict(0.1, 0.1, 50))
+  } else {
+    replicate(reps, SlowVerdict(0.125, 0, 20))
+  }
+  Report("slow split FAILs", out["fail", ])
+  Report("slow split UNDERPOWERED", out["weak", ] & !out["fail", ])
+  Report("slow split PASS", !out["weak", ] & !out["fail", ])
+  Report("slow split never sampled", !out["seen", ])
+} else if (scenario == "splits-tail") {
+  out <- replicate(reps, TailVerdict())
+  Report("any split FAILs (nominal .0167)", out["fail", ])
+  Report("a tested split UNDERPOWERED", out["common", ])
+  Report("a rare split UNDERPOWERED", out["rare", ])
+} else if (startsWith(scenario, "splits-")) {
   difference <- if (scenario == "splits-power") 0.125 else 0
   out <- replicate(reps, SplitVerdict(difference))
   Report("any split FAILs (nominal .0167)", out["fail", ])

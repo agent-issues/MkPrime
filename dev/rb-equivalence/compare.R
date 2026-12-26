@@ -24,7 +24,8 @@
 # UNDERPOWERED, not PASS: `tolerance` posterior SDs between means, a
 # `scale-tolerance`-fold ratio of spreads (log scale for the scalars), or
 # `split-tolerance` between a split's two frequencies. The default 0.125 is
-# 0.25 SD of a split present in half of all trees.
+# 0.25 SD of a split present in half of all trees. So does a split whose own ESS
+# is below --target-ess.
 #
 # CID to the median is gated like a scalar (own ESS > --target-ess and R-hat <
 # --target-rhat, so tree convergence does gate); the Frechet tree ESS per
@@ -285,6 +286,6 @@ if (nrow(weak)) {
   quit(status = 2L)
 }
 cat(sprintf(paste0(
-  "\n[compare] PASS: no difference found, by tests able to see %.2f SD ",
+  "\n[compare] PASS: no difference found; tests had 80%% power to see %.2f SD ",
   "between means, a %.2fx ratio of spreads and %.3f in a split's frequency\n"),
   opt$tolerance, opt$scale_tolerance, opt$split_tolerance))

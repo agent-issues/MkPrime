@@ -291,12 +291,64 @@ test_that("samplers fixed on different trees fail; on the same tree pass", {
   expect_identical(SplitRow(same, 0.125)$verdict, "PASS")
 })
 
+# Runs in the form SplitIndicators() returns, from logical traces.
+AsRuns <- function(...) lapply(list(...), function(traces) {
+  list(n = length(traces[[1]]), hits = lapply(traces, which))
+})
+
 test_that("a split one sampler never leaves borrows its slowest known ESS", {
-  runs <- lapply(1:2, function(i) cbind(a = rep(TRUE, 400), b = rep(c(TRUE, FALSE), each = 200)))
-  ess <- SplitEss(runs, treeEss = 300)
-  expect_lt(ess[[2]], 50)
-  expect_identical(ess[[1]], ess[[2]])
-  expect_identical(SplitEss(lapply(runs, function(x) x[, "a", drop = FALSE]), 300), 300)
+  set.seed(8)
+  Coin <- function(n = 1000) runif(n) < 0.5
+  Slow <- function() rep(Coin(100), each = 10)
+  mk <- AsRuns(list(a = rep(TRUE, 1000), b = Slow()),
+               list(a = rep(TRUE, 1000), b = Slow()))
+  rb <- AsRuns(list(a = Coin(), b = Coin()), list(a = Coin(), b = Coin()))
+  splits <- SplitFreqTest(list(mk = mk, rb = rb), minEss = 64, mkTreeEss = 900)
+  expect_lt(splits$mkp_ess[[2]], 400)
+  expect_identical(splits$mkp_ess[[1]], splits$mkp_ess[[2]])
+  splits <- SplitFreqTest(list(mk = mk, rb = rb), minEss = 64, mkTreeEss = 70)
+  expect_identical(splits$mkp_ess[[1]], 70)
+  expect_true(splits$shifted[[1]])
+})
+
+test_that("a slow split too rare to test is UNDERPOWERED, not PASS", {
+  set.seed(9)
+  Coin <- function() runif(2000) < 0.5
+  oneVisit <- seq_len(2000) %in% 700:850
+  never <- rep(FALSE, 2000)
+  mk <- AsRuns(list(slow = oneVisit, b = Coin()), list(slow = never, b = Coin()))
+  rb <- AsRuns(list(slow = never, b = Coin()), list(slow = never, b = Coin()))
+  splits <- SplitFreqTest(list(mk = mk, rb = rb))
+  expect_identical(splits$tested, c(FALSE, TRUE))
+  row <- SplitRow(splits, 0.125)
+  expect_identical(row$verdict, "UNDERPOWERED")
+  expect_identical(row$worst_split, "slow")
+
+  briefly <- seq_len(2000) %in% seq(1, 2000, by = 100)
+  mk <- AsRuns(list(rare = briefly, b = Coin()), list(rare = briefly, b = Coin()))
+  splits <- SplitFreqTest(list(mk = mk, rb = rb))
+  expect_identical(SplitRow(splits, 0.125)$verdict, "PASS")
+})
+
+test_that("a split with too low an ESS cannot fail the cell", {
+  set.seed(10)
+  Coin <- function(p) runif(2000) < p
+  Slow <- function() rep(runif(20) < 0.5, each = 100)
+  mk <- AsRuns(list(a = Slow()), list(a = Slow()))
+  rb <- AsRuns(list(a = Coin(0.01)), list(a = Coin(0.01)))
+  splits <- SplitFreqTest(list(mk = mk, rb = rb))
+  expect_gt(abs(splits$z), splits$z_crit)
+  expect_identical(SplitRow(splits, 0.125)$verdict, "UNDERPOWERED")
+})
+
+test_that("a trace mostly at its floor needs no power from the scale test", {
+  set.seed(12)
+  Cid <- function(p) lapply(1:2, function(i) rbinom(2000, 1, p) * runif(2000))
+  same <- GateParam(Cid(0.05), Cid(0.05), 1.025, 256, nTests = 15L)
+  expect_gt(same$mdd_ratio, 1.25)
+  expect_identical(same$verdict, "PASS")
+  expect_match(GateParam(Cid(0.05), Cid(0.15), 1.025, 256, nTests = 15L)$reasons,
+               "scale_shift")
 })
 
 test_that("runs that disagree about a split are UNDERPOWERED, not PASS", {
