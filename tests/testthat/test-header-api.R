@@ -64,7 +64,7 @@
 }
 
 test_that("header API version is exposed", {
-  expect_identical(header_api_version(), 3L)
+  expect_identical(header_api_version(), 4L)
 })
 
 test_that("transition kernels match the exported P(t) matrices", {
@@ -89,6 +89,22 @@ test_that("lognormal ACRV rates have mean 1", {
   expect_equal(mean(r), 1, tolerance = 1e-15)
   expect_equal(r, exp(0.7 * z) / mean(exp(0.7 * z)), tolerance = 1e-14)
   expect_identical(header_lognormal_rates(0, z), rep(1, 5))
+})
+
+test_that("lognormal ACRV rates do not underflow at large sd", {
+  for (nCat in c(1, 4, 5, 6)) {
+    z <- qnorm((seq_len(nCat) - 0.5) / nCat)
+    top <- c(rep(0, nCat - 1), nCat)
+    for (sd in c(100, 1e4, 1e200)) {
+      expect_equal(header_lognormal_rates(sd, z), top, tolerance = 1e-12)
+    }
+    # The direct sum of exponentials falls from normal to zero over this range
+    for (sd in seq(30, 45, by = 0.25)) {
+      rel <- exp(sd * (z - z[nCat]))
+      expect_equal(header_lognormal_rates(sd, z), rel / mean(rel),
+                   tolerance = 1e-12)
+    }
+  }
 })
 
 test_that("Pruner matches independent pruning for each model", {
@@ -224,6 +240,22 @@ test_that("Pruner rejects malformed input", {
   expect_error(pruning_jc(edge[, 1], twoParents, tr$edge.length,
                           fx$states, 3L, rep(1 / 3, 3)),
                "two parents|not in the tree")
+  # Nodes 5 and 6 are each other's parent
+  expect_error(pruning_jc(c(4, 4, 5, 6, 6), c(1, 2, 6, 5, 3), rep(0.1, 5),
+                          fx$states[1:3, ], 3L, rep(1 / 3, 3)),
+               "not connected to the root")
+  for (bad in c(-0.1, NaN, NA)) {
+    lengths <- tr$edge.length
+    lengths[3] <- bad
+    expect_error(pruning_jc(edge[, 1], edge[, 2], lengths, fx$states, 3L,
+                            rep(1 / 3, 3)),
+                 "edge lengths must be >= 0")
+    expect_error(
+      header_pruner_trace("jc", fx$states, 3L, 0L, 0, 0, 1, .TreeList(tr),
+                          list(list(edge = 3L, length = bad, accept = TRUE))),
+      "edge lengths must be >= 0"
+    )
+  }
   expect_error(pruning_jc_acrv(edge[, 1], edge[, 2], tr$edge.length,
                                fx$states, 3L, rep(1 / 3, 3), numeric(0)),
                "must not be empty")

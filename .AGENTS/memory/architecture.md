@@ -72,6 +72,11 @@ CLs; `node_shift()`/`node_up_shift()` give the shifts. The same scheme runs in
 the edge-list kernels (`edge_shifts.h`), `NodeCLCache` and the Gibbs partial-CL
 evaluators; ordinary characters never trigger it.
 
+Header API v4 tightens `Pruner` without new signatures: `reject()` replays its
+journal over the CLs saved before a reallocation, tip partials survive one, and
+`set_tree()` / `set_edge_length()` throw on detached cycles and on negative or
+NaN edge lengths.
+
 ## Shared file convention
 
 `src/init.cpp` and `RcppExports.cpp` are auto-generated. After running

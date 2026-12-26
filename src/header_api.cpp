@@ -4,6 +4,7 @@
 #include "../inst/include/MkPrime/MkPrime.h"
 #include <Rcpp.h>
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,51 @@ Rcpp::IntegerMatrix header_constant_patterns(int nTip, int nPattern,
 
 namespace {
 
+// The settings of a Pruner, kept alongside it so that a new one can be built.
+template <class Model>
+struct PrunerInputs {
+  Rcpp::IntegerVector parent, child;
+  Rcpp::NumericVector length;
+  std::vector<double> rates;
+  Model model;
+  std::map<int, std::vector<double> > tips;  // set_tip_partials(), by tip
+};
+
+// Applies one step's changes to `pruner` and records them in `in`.
+template <class Model, class MakeModel>
+void apply_step(const Rcpp::List& step, MakeModel makeModel,
+                MkPrime::Pruner<Model>& pruner, PrunerInputs<Model>& in) {
+  if (step.containsElementNamed("parent")) {
+    in.parent = step["parent"];
+    in.child = step["child"];
+    in.length = Rcpp::clone(Rcpp::NumericVector(step["edge_length"]));
+    pruner.set_tree(in.parent.begin(), in.child.begin(), in.length.begin(),
+                    in.parent.size());
+  }
+  if (step.containsElementNamed("edge")) {
+    Rcpp::IntegerVector edge = step["edge"];
+    Rcpp::NumericVector len = step["length"];
+    in.length = Rcpp::clone(in.length);
+    for (R_xlen_t j = 0; j < edge.size(); ++j) {
+      pruner.set_edge_length(edge[j] - 1, len[j]);
+      in.length[edge[j] - 1] = len[j];
+    }
+  }
+  if (step.containsElementNamed("tip")) {
+    const int tip = step["tip"];
+    in.tips[tip] = Rcpp::as<std::vector<double> >(step["partials"]);
+    pruner.set_tip_partials(tip, in.tips[tip].data());
+  }
+  if (step.containsElementNamed("rates")) {
+    in.rates = Rcpp::as<std::vector<double> >(step["rates"]);
+    pruner.set_rates(in.rates);
+  }
+  if (step.containsElementNamed("param")) {
+    in.model = makeModel(Rcpp::as<double>(step["param"]));
+    pruner.set_model(in.model);
+  }
+}
+
 // Applies `steps` to one Pruner, each inside checkpoint() ... accept() or
 // reject(), and records the cached log-likelihood after each step against
 // a from-scratch evaluation, plus the value after a rejection.
@@ -70,14 +116,10 @@ Rcpp::List run_trace(const Model& model, MakeModel makeModel,
                      const Rcpp::List& tree0, const Rcpp::List& steps) {
   const int nTip = tipStates.nrow(), nChar = tipStates.ncol();
   MkPrime::Pruner<Model> pruner(model, nTip, nChar, tipStates.begin(), rates0);
-  Rcpp::IntegerVector p0 = tree0["parent"], c0 = tree0["child"];
-  Rcpp::NumericVector l0 = tree0["edge_length"];
-  pruner.set_tree(p0.begin(), c0.begin(), l0.begin(), p0.size());
-
-  Rcpp::IntegerVector curP = Rcpp::clone(p0), curC = Rcpp::clone(c0);
-  Rcpp::NumericVector curL = Rcpp::clone(l0);
-  std::vector<double> curRates = rates0;
-  Model curModel = model;
+  PrunerInputs<Model> cur = {tree0["parent"], tree0["child"],
+                             tree0["edge_length"], rates0, model, {}};
+  pruner.set_tree(cur.parent.begin(), cur.child.begin(), cur.length.begin(),
+                  cur.parent.size());
 
   const R_xlen_t n = steps.size();
   Rcpp::NumericVector cached(n), fresh(n), afterReject(n), before(n);
@@ -87,46 +129,27 @@ Rcpp::List run_trace(const Model& model, MakeModel makeModel,
     Rcpp::List step = steps[i];
     before[i] = pruner.log_likelihood();
     pruner.checkpoint();
-    Rcpp::IntegerVector newP = curP, newC = curC;
-    Rcpp::NumericVector newL = Rcpp::clone(curL);
-    std::vector<double> newRates = curRates;
-    Model newModel = curModel;
-    if (step.containsElementNamed("parent")) {
-      newP = step["parent"];
-      newC = step["child"];
-      newL = Rcpp::clone(Rcpp::NumericVector(step["edge_length"]));
-      pruner.set_tree(newP.begin(), newC.begin(), newL.begin(), newP.size());
-    }
-    if (step.containsElementNamed("edge")) {
-      Rcpp::IntegerVector edge = step["edge"];
-      Rcpp::NumericVector len = step["length"];
-      for (R_xlen_t j = 0; j < edge.size(); ++j) {
-        pruner.set_edge_length(edge[j] - 1, len[j]);
-        newL[edge[j] - 1] = len[j];
-      }
-    }
-    if (step.containsElementNamed("rates")) {
-      Rcpp::NumericVector r = step["rates"];
-      newRates.assign(r.begin(), r.end());
-      pruner.set_rates(newRates);
-    }
-    if (step.containsElementNamed("param")) {
-      newModel = makeModel(Rcpp::as<double>(step["param"]));
-      pruner.set_model(newModel);
+    PrunerInputs<Model> proposed = cur;
+    apply_step(step, makeModel, pruner, proposed);
+    if (step.containsElementNamed("then")) {
+      pruner.update();
+      apply_step(step["then"], makeModel, pruner, proposed);
     }
     pruner.update();
     recomputed[i] = pruner.n_recomputed();
     cached[i] = pruner.log_likelihood();
-    fresh[i] = MkPrime::log_likelihood(newModel, newP.begin(), newC.begin(),
-                                       newL.begin(), newP.size(), nTip, nChar,
-                                       tipStates.begin(), newRates);
+
+    MkPrime::Pruner<Model> oneShot(proposed.model, nTip, nChar,
+                                   tipStates.begin(), proposed.rates);
+    oneShot.set_tree(proposed.parent.begin(), proposed.child.begin(),
+                     proposed.length.begin(), proposed.parent.size());
+    for (const auto& tip : proposed.tips) {
+      oneShot.set_tip_partials(tip.first, tip.second.data());
+    }
+    fresh[i] = oneShot.log_likelihood();
     if (Rcpp::as<bool>(step["accept"])) {
       pruner.accept();
-      curP = newP;
-      curC = newC;
-      curL = newL;
-      curRates = newRates;
-      curModel = newModel;
+      cur = proposed;
       afterReject[i] = NA_REAL;
     } else {
       pruner.reject();
@@ -146,7 +169,9 @@ Rcpp::List run_trace(const Model& model, MakeModel makeModel,
 // "jc" (param: unused; k = kStates), "jc_lumped" (kStates = kFull, kObs),
 // "mkn" (param = rate_loss) or "f81" (pi, param = mu). Each element of
 // `steps` is a list with `accept` and any of: parent / child / edge_length
-// (new tree); edge / length (1-based edge indices); rates; param.
+// (new tree); edge / length (1-based edge indices); tip / partials
+// (set_tip_partials()); rates; param. An element `then` lists further changes,
+// made in the same proposal once the first have been evaluated.
 // [[Rcpp::export]]
 Rcpp::List header_pruner_trace(std::string model, Rcpp::IntegerMatrix tip_states,
                                int kStates, int kObs, double param,

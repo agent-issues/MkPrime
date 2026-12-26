@@ -4,6 +4,7 @@
 // Among-character rate variation: discrete lognormal rate categories.
 
 #include <cmath>
+#include <limits>
 
 namespace MkPrime {
 
@@ -22,6 +23,19 @@ inline void lognormal_rates(double sd, int nCat, const double* z, double* out) {
   for (int i = 0; i < nCat; ++i) {
     out[i] = std::exp(mu + sd * z[i]);
     total += out[i];
+  }
+  // From an sd of about 37, every term nears underflow: scale by the largest.
+  if (total < std::numeric_limits<double>::min() /
+        std::numeric_limits<double>::epsilon()) {
+    double zMax = z[0];
+    for (int i = 1; i < nCat; ++i) {
+      if (z[i] > zMax) zMax = z[i];
+    }
+    total = 0.0;
+    for (int i = 0; i < nCat; ++i) {
+      out[i] = std::exp(sd * (z[i] - zMax));
+      total += out[i];
+    }
   }
   for (int i = 0; i < nCat; ++i) out[i] *= nCat / total;
 }
