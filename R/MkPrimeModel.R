@@ -157,6 +157,10 @@
 #' See `vignette("het-details", package = "MkPrime")` for the full
 #' mathematical derivation.
 #'
+#' @section Tree-length prior:
+#' Supplying both `treeLengthRate` and `expSteps` is an error unless the prior
+#' mean, `treeLengthShape / treeLengthRate`, is within 1% of `expSteps`.
+#'
 #' @return An S3 object of class `MkPrimeModel`.
 #' @export
 MkPrimeModel <- function(
@@ -257,8 +261,10 @@ MkPrimeModel <- function(
   }
 
   .CheckTreeLengthPrior(treeLengthShape, treeLengthRate, expSteps)
-  if (is.null(treeLengthRate) && !is.null(expSteps)) {
-    treeLengthRate <- treeLengthShape / expSteps
+  if (is.null(treeLengthRate)) {
+    if (!is.null(expSteps)) treeLengthRate <- treeLengthShape / expSteps
+  } else if (!is.null(expSteps)) {
+    .CheckTreeLengthAgreement(treeLengthShape, treeLengthRate, expSteps)
   }
 
   model <- structure(
@@ -468,6 +474,29 @@ MkPrimeModel <- function(
          {.val {value}}."
       )
     }
+  }
+  # Return:
+  invisible(NULL)
+}
+
+
+.TreeLengthAgrees <- function(shape, rate, expSteps) {
+  abs(shape / rate - expSteps) <= 0.01 * expSteps
+}
+
+
+# Not checked at finalisation: a finalised model with a user-set rate carries
+# an expSteps derived from the data, which need not agree with it.
+.CheckTreeLengthAgreement <- function(shape, rate, expSteps) {
+  priorMean <- shape / rate
+  if (!.TreeLengthAgrees(shape, rate, expSteps)) {
+    cli::cli_abort(c(
+      "{.arg treeLengthRate} and {.arg expSteps} disagree.",
+      x = "{.code treeLengthRate = {rate}} gives a prior mean tree length of
+           {signif(priorMean, 3)}; {.code expSteps = {expSteps}} gives
+           {expSteps}.",
+      i = "Supply only one of them."
+    ))
   }
   # Return:
   invisible(NULL)
@@ -1212,11 +1241,21 @@ print.MkPrimeModel <- function(x, ...) {
   tlPriorStr <- paste0("Gamma(", x$treeLengthShape, ", ",
                        x$treeLengthRate %||% "auto: shape / expSteps", ")")
 
+  stepsStr <- if (!is.null(x$expSteps)) {
+    paste0(
+      "expSteps: ", signif(x$expSteps, 4),
+      if (!is.null(x$treeLengthRate) && !.TreeLengthAgrees(
+        x$treeLengthShape, x$treeLengthRate, x$expSteps
+      )) " (not used: treeLengthRate sets the prior)"
+    )
+  }
+
   cli::cli_ul(c(
     "Coding: {x$coding}",
     "ACRV categories: {x$nCat}",
     "Relabelling correction: {x$relabel}",
     paste0("Tree length prior: ", tlPriorStr),
+    stepsStr,
     "rate_loss prior: LogNormal({x$rateLossMeanlog}, {x$rateLossSdlog})",
     "rate_log_sd prior: Gamma({x$rateLogSdShape}, {x$rateLogSdRate})",
     paste0("k' prior: ", k_prior_str, "; k' <= {x$kprimeTruncK %||% 200}"),

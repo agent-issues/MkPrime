@@ -6,14 +6,8 @@
 #'   relies on stopping criteria (`minEss`, `maxRhat`, `maxTime`) to
 #'   terminate the run. Pass a finite integer to cap the number of iterations
 #'   regardless of convergence.
-#' @param thin Thinning interval (save every `thin`-th iteration).
-#'   Default `"auto"`: initially set to the number of active move types
-#'   (one "full cycle" per stored sample), then adapted at the first
-#'   convergence check to `max(nMoves, round(maxACT * log(2)))` based on
-#'   the observed autocorrelation time of the worst-mixing scalar
-#'   parameter. This targets ~50\% correlation between consecutive
-#'   stored samples. Pass a positive integer to fix the thinning interval
-#'   and disable adaptation.
+#' @param thin Positive integer specifying the number of iterations per stored
+#'   sample, or `"auto"` to adapt it during the run (see "Automatic thinning").
 #' @param treeThin Thinning interval for tree samples (iterations).
 #'   Default `NULL`, which stores a tree for every scalar sample
 #'   (equivalent to `treeThin = thin`). Pass a positive integer that is
@@ -409,6 +403,17 @@
 #'
 #' Use `moveWeights` to pin specific move frequencies and exclude
 #' them from adaptation in all phases.
+#'
+#' @section Automatic thinning:
+#' With `thin = "auto"`, the interval starts at the number of active move types,
+#' `nMoves`, and is adapted once, at the first convergence check with at least
+#' 50 samples, to `max(nMoves, round(maxACT * log(2)))`, at most
+#' `50 * nMoves`, where `maxACT` is the integrated autocorrelation time of the
+#' worst-mixing scalar parameter.
+#' Were `maxACT` exact, consecutive stored samples of that parameter would have
+#' a correlation of about 0.25 (for an AR(1) trace, unless a bound applies).
+#' Short windows underestimate it: with 50 to 500 samples the correlation is
+#' typically 0.3 to 0.6, and higher in slowly mixing chains.
 #'
 #' @return An S3 object of class `MkPrimeMCMC`.
 #' @export

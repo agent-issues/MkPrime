@@ -352,7 +352,9 @@ ok("an arm's resolved model carries the pin, not the new default",
    identical(fin$expSteps, oldDefault) &&
      isTRUE(all.equal(fin$treeLengthRate, 2 / oldDefault)))
 fin <- MkPrime:::.FinalizeModel(
-  env$.PinnedModel(treeLengthShape = 20, treeLengthRate = 20 / 0.7), NULL, mkd)
+  env$.PinnedModel(treeLengthShape = 20, treeLengthRate = 20 / 0.7,
+                   expSteps = 0.7),
+  NULL, mkd)
 ok("an arm with its own tree-length prior keeps it",
    fin$treeLengthShape == 20 && isTRUE(all.equal(fin$treeLengthRate, 20 / 0.7)))
 ok("no arm calls MkPrimeModel() unpinned",

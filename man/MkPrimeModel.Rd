@@ -221,3 +221,9 @@ See \code{vignette("het-details", package = "MkPrime")} for the full
 mathematical derivation.
 }
 
+\section{Tree-length prior}{
+
+Supplying both \code{treeLengthRate} and \code{expSteps} is an error unless the prior
+mean, \code{treeLengthShape / treeLengthRate}, is within 1\% of \code{expSteps}.
+}
+

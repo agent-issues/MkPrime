@@ -60,14 +60,8 @@ relies on stopping criteria (\code{minEss}, \code{maxRhat}, \code{maxTime}) to
 terminate the run. Pass a finite integer to cap the number of iterations
 regardless of convergence.}
 
-\item{thin}{Thinning interval (save every \code{thin}-th iteration).
-Default \code{"auto"}: initially set to the number of active move types
-(one "full cycle" per stored sample), then adapted at the first
-convergence check to \code{max(nMoves, round(maxACT * log(2)))} based on
-the observed autocorrelation time of the worst-mixing scalar
-parameter. This targets ~50\\% correlation between consecutive
-stored samples. Pass a positive integer to fix the thinning interval
-and disable adaptation.}
+\item{thin}{Positive integer specifying the number of iterations per stored
+sample, or \code{"auto"} to adapt it during the run (see "Automatic thinning").}
 
 \item{treeThin}{Thinning interval for tree samples (iterations).
 Default \code{NULL}, which stores a tree for every scalar sample
@@ -522,3 +516,16 @@ Use \code{moveWeights} to pin specific move frequencies and exclude
 them from adaptation in all phases.
 }
 }
+\section{Automatic thinning}{
+
+With \code{thin = "auto"}, the interval starts at the number of active move types,
+\code{nMoves}, and is adapted once, at the first convergence check with at least
+50 samples, to \code{max(nMoves, round(maxACT * log(2)))}, at most
+\code{50 * nMoves}, where \code{maxACT} is the integrated autocorrelation time of the
+worst-mixing scalar parameter.
+Were \code{maxACT} exact, consecutive stored samples of that parameter would have
+a correlation of about 0.25 (for an AR(1) trace, unless a bound applies).
+Short windows underestimate it: with 50 to 500 samples the correlation is
+typically 0.3 to 0.6, and higher in slowly mixing chains.
+}
+
