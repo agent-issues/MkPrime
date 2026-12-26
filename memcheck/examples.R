@@ -7,23 +7,25 @@ example_db <- tools::Rd_db("MkPrime")
 cat("Running examples for", length(example_db), "topics\n")
 
 failures <- character(0)
+nRun <- 0L
 
 for (topic in names(example_db)) {
   cat("\n>>> Example:", topic, "\n")
-  ex <- tools::Rd2ex(example_db[[topic]])
+  exFile <- tempfile(fileext = ".R")
+  tools::Rd2ex(example_db[[topic]], exFile)
 
-  if (length(ex) == 0L) {
+  # Rd2ex() writes no file for a topic without examples, and only comments
+  # for one whose examples are all \dontrun
+  if (!file.exists(exFile) || !length(parse(exFile))) {
     cat("No example found for topic:", topic, "\n")
     next
   }
-
-  ex_file <- tempfile(fileext = ".R")
-  writeLines(ex, ex_file)
+  nRun <- nRun + 1L
 
   # Try running example code in globalenv, catching errors
   tryCatch(
     {
-      sys.source(ex_file, envir = globalenv())
+      sys.source(exFile, envir = globalenv())
       cat("\U2713 Success:", topic, "\n")
     },
     error = function(e) {
@@ -32,7 +34,10 @@ for (topic in names(example_db)) {
     }
   )
 }
-cat("\nFinished running examples.\n")
+cat("\nRan examples for", nRun, "topics.\n")
+if (nRun == 0L) {
+  stop("No examples were run")
+}
 
 if (length(failures)) {
   cat("\U274c Failures in", length(failures), "topics:\n")

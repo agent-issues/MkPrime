@@ -55,16 +55,25 @@ jobs:
           # base branch. Two dots would attribute every change made on
           # main since this branch forked to this pull request, firing
           # the sanitiser on PRs that touch no compiled code at all.
-          changed=$(git diff --name-only "$base...$head")
+          changed=$(git -c core.quotePath=false diff --no-renames --name-only \
+            "$base...$head")
           echo "Changed files:"
-          printf '  %s\n' $changed
+          sed 's/^/  /' <<< "$changed"
 
-          # This workflow's own file is deliberately NOT in the pattern:
-          # `changes` running proves the call still dispatches, and listing
-          # it would make every CI-config edit, comment changes included, a
-          # blocking 40-minute run. Exercise a workflow edit with the
-          # workflow_dispatch button on the branch before merging it.
-          if printf '%s\n' "$changed" | grep -qE '^(src/|inst/include/|memcheck/)'; then
+          # The gate's own files are listed so that editing the gate
+          # exercises it on the PR.
+          run=false
+          while IFS= read -r path; do
+            case $path in
+              src/*|inst/include/*|memcheck/*) run=true ;;
+              # memcheck/vignettes.R builds the articles it lists.
+              _pkgdown.yml) run=true ;;
+              .github/workflows/ASan.yml) run=true ;;
+              .github/workflows/R-CMD-check.yml) run=true ;;
+            esac
+          done <<< "$changed"
+
+          if [ "$run" = true ]; then
             echo "-> compiled code changed; running AddressSanitizer."
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
