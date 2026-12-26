@@ -257,6 +257,7 @@ RunMkPrime <- function(data, tree = NULL,
   }
   nEdge <- nrow(tree$edge)
   tipLabels <- rownames(mkd$matrix)
+  if (!is.null(mcmc$treeFile)) .WrittenLabels(tipLabels)
 
   hasNeo <- any(mkd$type == "neomorphic")
   transIdx <- which(mkd$type == "transformational")
@@ -762,6 +763,114 @@ RunMkPrime <- function(data, tree = NULL,
   }
   # Return:
   dir
+}
+
+
+# Whether paths name the same file, however each is spelled.
+.SamePath <- function(a, b) {
+  Key <- function(path) {
+    key <- normalizePath(.ForwardSlashes(path.expand(path)), winslash = "/",
+                         mustWork = FALSE)
+    if (.Platform$OS.type == "windows") tolower(key) else key
+  }
+  # Return:
+  Key(a) == Key(b)
+}
+
+# A checkpoint written on Windows may be resumed on another system.
+.ForwardSlashes <- function(path) {
+  isWindows <- grepl("^([A-Za-z]:|\\\\)", path)
+  path[isWindows] <- chartr("\\", "/", path[isWindows])
+  # Return:
+  path
+}
+
+# `path` as it would be had the directory `from` become `to`; a path outside
+# `from` is looked for in `to` itself.
+.RebasePath <- function(path, from, to) {
+  tail <- basename(path)
+  dir <- dirname(path)
+  while (dir != dirname(dir)) {
+    if (.SamePath(dir, from)) return(file.path(to, tail))
+    tail <- file.path(basename(dir), tail)
+    dir <- dirname(dir)
+  }
+  # Return:
+  file.path(to, basename(path))
+}
+
+# Point a checkpoint that is not where it recorded itself -- a copy, or one
+# that has moved -- at the log and tree files that came with it. The files it
+# recorded may belong to a run that has since gone further, so a resume that
+# would need them is refused.
+.RebaseCheckpoint <- function(checkpoint, checkpointFile, runDir) {
+  mcmc <- checkpoint$mcmc
+  if (is.null(mcmc$checkpointFile)) return(checkpoint)
+  recorded <- .ForwardSlashes(.AbsolutePath(mcmc$checkpointFile, runDir))
+  moved <- !.SamePath(recorded, checkpointFile)
+  if (!moved && .IsAbsolutePath(mcmc$checkpointFile)) return(checkpoint)
+
+  to <- dirname(.AbsolutePath(checkpointFile))
+  found <- file.path(to, basename(checkpointFile))
+  Recorded <- function(paths) .ForwardSlashes(.AbsolutePath(paths, runDir))
+  Rebase <- function(paths) {
+    vapply(Recorded(paths), .RebasePath, character(1),
+           from = dirname(recorded), to = to, USE.NAMES = FALSE)
+  }
+
+  logFiles <- checkpoint$logFilePaths
+  treeFiles <- checkpoint$treeFilePaths %||%
+    .TreeFilePaths(mcmc$treeFile, mcmc$nRuns)
+  files <- as.character(c(logFiles, treeFiles))
+  beside <- Rebase(files)
+  shared <- .SamePath(beside, Recorded(files))
+  # A relative path to the checkpoint leads to a copy as well as to the
+  # original, so only the files it lists can show which this is.
+  apart <- !shared & (file.exists(beside) | file.exists(Recorded(files)))
+  if (!moved && !any(apart)) return(checkpoint)
+
+  # Under another name, a checkpoint may sit among another one's files.
+  renamed <- moved && !.SamePath(basename(found), basename(recorded))
+  taken <- moved & shared
+  absent <- !shared & !file.exists(beside)
+  if (renamed || any(taken | absent)) {
+    cli::cli_abort(c(
+      if (moved) {
+        "Checkpoint {.file {found}} is not where its run saved it, \\
+         {.file {recorded}}."
+      } else {
+        "Checkpoint {.file {found}} may be a copy: its run's files were saved \\
+         elsewhere."
+      },
+      "x" = if (renamed) {
+        "The files beside it may be another checkpoint's: its run named it \\
+         {.file {basename(recorded)}}."
+      },
+      "x" = if (any(taken)) {
+        "{.file {beside[taken]}} belong{?s/} to the run saved there."
+      },
+      "x" = if (any(absent)) "Cannot find {.file {beside[absent]}}.",
+      "i" = "Copy or move a run's log and tree files along with its \\
+             checkpoint, to a directory of their own, keeping their names; \\
+             or put the checkpoint back."
+    ))
+  }
+
+  if (!is.null(logFiles)) checkpoint$logFilePaths <- Rebase(logFiles)
+  if (!is.null(treeFiles)) checkpoint$treeFilePaths <- Rebase(treeFiles)
+  for (f in intersect(c("logFile", "treeFile"), names(mcmc))) {
+    if (!is.null(mcmc[[f]])) checkpoint$mcmc[[f]] <- Rebase(mcmc[[f]])
+  }
+  checkpoint$mcmc$checkpointFile <- found
+  checkpoint$runs <- lapply(checkpoint$runs, function(r) {
+    if (!is.null(r$log_path)) r$log_path <- Rebase(r$log_path)
+    if (!is.null(r$tree_path)) r$tree_path <- Rebase(r$tree_path)
+    r
+  })
+  .AlertInfo("Resuming with the log and tree files beside {.file {found}}, \\
+              not those its run recorded.")
+  # Return:
+  checkpoint
 }
 
 
@@ -4045,6 +4154,9 @@ RunMkPrime <- function(data, tree = NULL,
     hasOwn <- !vapply(ownLog, is.null, logical(1))
     payload$logFilePaths[hasOwn] <- unlist(ownLog[hasOwn])
     payload$treeFilePaths <- .TreeFilePaths(mcmc$treeFile, nNamed)[runIdx]
+    ownTrees <- lapply(runs, `[[`, "tree_path")
+    hasOwn <- !vapply(ownTrees, is.null, logical(1))
+    payload$treeFilePaths[hasOwn] <- unlist(ownTrees[hasOwn])
     payload$paramNames    <- paramNames
   }
   # A master save names the move set from its runs, so that a resume can check
@@ -4332,8 +4444,9 @@ RunMkPrime <- function(data, tree = NULL,
   # A run stores these absolute; the call that resumes it may not.
   for (f in intersect(c("logFile", "treeFile", "checkpointFile"),
                       names(override))) {
-    if (!.IsAbsolutePath(mcmc[[f]] %||% "")) next
-    override[f] <- list(.AbsolutePath(override[[f]]))
+    if (is.null(override[[f]]) || !.IsAbsolutePath(mcmc[[f]] %||% "")) next
+    override[[f]] <- .AbsolutePath(override[[f]])
+    if (.SamePath(override[[f]], mcmc[[f]])) override[[f]] <- mcmc[[f]]
   }
   differs <- vapply(names(override), function(f) {
     !identical(override[[f]], mcmc[[f]])
@@ -4371,7 +4484,8 @@ RunMkPrime <- function(data, tree = NULL,
 #' Called automatically by [RunMkPrime()] when a checkpoint file exists
 #' and `overwrite = FALSE`.
 #'
-#' @param checkpointFile Path to the checkpoint RDS file.
+#' @param checkpointFile Path to the checkpoint RDS file; if it has been
+#'   copied or moved, its log and tree files must be beside it.
 #' @param data A `phyDat` or `MkPrimeData` object (must match original).
 #' @param model An `MkPrimeModel` object.  If `NULL` (the default),
 #'   the model stored in the checkpoint is used.  Otherwise, if it leaves
@@ -4493,11 +4607,12 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
 
   if (!is.null(tree)) .CheckTipLabels(tree, mkd)
 
+  runDir <- .RunDirectory(checkpoint$mcmc$checkpointFile, checkpointFile)
+  checkpoint <- .RebaseCheckpoint(checkpoint, checkpointFile, runDir)
   runs <- checkpoint$runs
   mcmc <- .ResumeMcmc(checkpoint$mcmc, mcmcOverride)
   .ClearObeyedCancelFile(mcmc$cancelFile, checkpoint$runs)
   mcmc$tipLabels <- rownames(mkd$matrix)
-  runDir <- .RunDirectory(mcmc$checkpointFile, checkpointFile)
   for (f in c("logFile", "treeFile", "checkpointFile")) {
     mcmc[f] <- list(.AbsolutePath(mcmc[[f]], runDir))
   }
@@ -4557,6 +4672,20 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
                {.fn setwd}."
       ))
     }
+    nTrees <- vapply(runs, function(r) as.integer(r$tree_saved_idx %||% 0L),
+                     integer(1))
+    lostTrees <- if (!is.null(treeFilePaths)) {
+      nTrees > 0L & file.exists(logFilePaths) & !file.exists(treeFilePaths)
+    }
+    if (any(lostTrees)) {
+      cli::cli_abort(c(
+        "Cannot find the trees this checkpoint recorded: \\
+         {.file {treeFilePaths[lostTrees]}}.",
+        "i" = "Restore the file. Or, to continue from the checkpoint without \\
+               its earlier samples, move {.file {logFilePaths[lostTrees]}} \\
+               elsewhere."
+      ))
+    }
     logsRecreated <- FALSE
     for (i in seq_along(logFilePaths)) {
       if (!file.exists(logFilePaths[i])) {
@@ -4567,13 +4696,21 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
         runs[[i]]$saved_idx      <- 0L
         runs[[i]]$tree_saved_idx <- 0L
         runs[[i]]$tree_samples   <- NULL
+        # The trees that go with the lost log are not this resume's to rewind.
+        if (!is.null(treeFilePaths)) {
+          treeFilePaths[i] <- sub("\\.log$", "_trees.nwk", logFilePaths[i])
+          runs[[i]]$tree_path <- treeFilePaths[i]
+        }
         logsRecreated <- TRUE
       }
     }
     if (logsRecreated) {
       cli::cli_warn(c(
         "Original log files not found.",
-        "!" = "Resuming from checkpoint state; previous samples unavailable."
+        "!" = "Resuming from checkpoint state; previous samples unavailable.",
+        "i" = if (!is.null(treeFilePaths)) {
+          "Existing tree files are kept; new trees go to a temporary file."
+        }
       ))
     }
     # As in RunMkPrime(), samples from a log the user did not name are
@@ -4909,7 +5046,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
 
 # A run's trees as its tree file holds them, numbered as the chain state is.
 .ReadRunTrees <- function(treeFile, tipLabels) {
-  lapply(.ReadTreeFile(treeFile), function(tr) {
+  lapply(.ReadTreeFile(treeFile, tipLabels), function(tr) {
     TreeTools::Preorder(TreeTools::RenumberTips(tr, tipLabels))
   })
 }

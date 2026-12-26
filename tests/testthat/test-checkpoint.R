@@ -286,13 +286,11 @@ test_that("Tuning state persisted and tuningBuf re-allocated on resume", {
     cp2 <- cp
     cp2$runs[[1]] <- r
     cp2$iter <- max(cp2$mcmc$warmup %||% 500L, 1L)
-    cp_file2 <- tempfile(fileext = ".ckp")
-    on.exit(unlink(cp_file2), add = TRUE)
-    saveRDS(cp2, cp_file2)
+    saveRDS(cp2, cp_file)
 
     # Resume from Tuning-phase checkpoint — should not crash
     expect_no_error(
-      ResumeMkPrime(cp_file2, pd, tree)
+      ResumeMkPrime(cp_file, pd, tree)
     )
   }
 })

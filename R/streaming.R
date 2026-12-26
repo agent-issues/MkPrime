@@ -417,7 +417,7 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
       }
       treeFiles <- .TreeFilePaths(treeBase, length(logPaths))
     }
-    runTrees <- lapply(treeFiles, .ReadTreeFile)
+    runTrees <- lapply(treeFiles, .ReadTreeFile, mcmc$tipLabels)
     trees <- unlist(runTrees, recursive = FALSE) %||% list()
     runThins <- .RecoveredThins(ckp$runs, mcmc, length(logPaths))
 
@@ -484,7 +484,7 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
     run <- if (length(ckp$runs) >= i) ckp$runs[[i]]
     treeFile <- if (length(ckp$treeFilePaths) >= i) ckp$treeFilePaths[[i]]
     trees <- if (is.null(run$tree_samples) && !is.null(treeFile)) {
-      .ReadTreeFile(treeFile)
+      .ReadTreeFile(treeFile, rownames(rec$data$matrix))
     } else {
       run$tree_samples[seq_len(run$tree_saved_idx %||% 0L)]
     }
@@ -585,13 +585,24 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
 
 
 # Trees from one Newick stream; an empty list when the file is missing or
-# unreadable.
-.ReadTreeFile <- function(treeFile) {
+# unreadable. `tipLabels` are the names of the run's taxa, which the file may
+# hold in altered form.
+.ReadTreeFile <- function(treeFile, tipLabels = NULL) {
   if (!file.exists(treeFile)) return(list())
   treeLines <- readLines(treeFile, warn = FALSE)
   treeLines <- treeLines[nzchar(trimws(treeLines))]
-  tryCatch(
-    lapply(treeLines, function(x) ape::read.tree(text = x)),
+  written <- if (!is.null(tipLabels)) .WrittenLabels(tipLabels)
+  tryCatch({
+    numbered <- .NumberTips(treeLines, written)
+    lapply(seq_along(numbered$lines), function(i) {
+      tree <- ape::read.tree(text = numbered$lines[i])
+      # A torn line parses to NULL.
+      if (numbered$known[i] && !is.null(tree)) {
+        tree$tip.label <- tipLabels[as.integer(tree$tip.label)]
+      }
+      tree
+    })
+  },
     error = function(e) {
       .AlertWarning(
         "Could not parse tree file {.file {treeFile}}: {conditionMessage(e)}"
@@ -599,6 +610,48 @@ MkPrimeRecover <- function(logFile = NULL, checkpointFile = NULL) {
       list()
     }
   )
+}
+
+
+# Replace each tip label in lines of Newick with its index in `written`, the
+# labels from .WrittenLabels().
+# Substituting before parsing matters: `ape::read.tree()` drops bracketed text
+# and pairs apostrophes across labels. `ape::write.tree()` leaves no structural
+# character in a label, so what stands between them is a whole label. A line
+# whose labels are not those in `written` is returned as it is, and not
+# `known`.
+.NumberTips <- function(treeLines, written) {
+  if (is.null(written) || !length(treeLines)) {
+    return(list(lines = treeLines, known = logical(length(treeLines))))
+  }
+  at <- gregexpr("(?<=[(,])[^(),:;]+", treeLines, perl = TRUE)
+  index <- lapply(regmatches(treeLines, at), match, written)
+  known <- lengths(index) == length(written) &
+    !vapply(index, anyNA, logical(1))
+  numbered <- treeLines
+  regmatches(numbered, at) <- lapply(index, as.character)
+  # Return:
+  list(lines = ifelse(known, numbered, treeLines), known = known)
+}
+
+# Taxon names as `ape::write.tree()` writes them. Names that it writes alike,
+# or not at all, could not be told apart on reading.
+.WrittenLabels <- function(tipLabels) {
+  written <- ape::checkLabel(tipLabels)
+  alike <- !nzchar(written) | written %in% written[duplicated(written)]
+  if (any(alike)) {
+    alike <- which(alike)[order(written[alike])]
+    cli::cli_abort(c(
+      "Some taxon names are lost once written to a Newick tree file.",
+      "x" = "Not told apart: {.val {tipLabels[alike]}}.",
+      "i" = "Newick files cannot hold spaces, commas, colons, semicolons or \\
+             parentheses in names. Rename these taxa, or start a run \\
+             with {.code treeFile = FALSE}.",
+      "i" = "{.fn ReadMkLog} reads the samples of a run that has finished."
+    ))
+  }
+  # Return:
+  written
 }
 
 
