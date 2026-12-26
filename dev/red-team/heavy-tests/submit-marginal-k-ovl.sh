@@ -1,9 +1,9 @@
 #!/bin/bash
 #SBATCH --job-name=rt-mk-ovl
 #SBATCH --partition=shared
-#SBATCH --time=04:00:00
-#SBATCH --cpus-per-task=1
-#SBATCH --mem=8G
+#SBATCH --time=12:00:00
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=32G
 #SBATCH --gres=tmp:4G
 #SBATCH --output=/nobackup/%u/mkp-study/red-team/logs/mk-ovl_%j.out
 #SBATCH --error=/nobackup/%u/mkp-study/red-team/logs/mk-ovl_%j.err
@@ -11,15 +11,17 @@
 # PR-C / plan §7.2 (Rung 2) — Hamilton posterior-overlap test:
 # sampled_k vs marginal_k geometric arm. By Rao-Blackwell the two modes target
 # the SAME marginal posterior on (tree_length, rate_log_sd, p); this driver runs
-# matched-seed chains across a 2x2 (nTip x nChar) grid x N_REP and tests each
-# marginal's mean and sd for equivalence within Z_BAR = 3 batch-means standard
-# errors. A cell/param below the ESS floor is INCONCLUSIVE; the gate PASSes only
-# with no FAIL and at least half the cell/params conclusive.
+# chains on the same datasets across a 2x2 (nTip x nChar) grid x N_REP and tests each
+# marginal's mean and sd for equivalence. A cell/param short of its ESS target is
+# INCONCLUSIVE; the gate PASSes only with no difference found and at least half of
+# each param's cells conclusive at each tree size.
 #
-# Single task (the driver loops the 16-cell grid serially at N_ITER = 60000 by
-# default; it saveRDS()s after every cell so a timeout keeps completed cells).
-# A FAIL here, given the RB proof + both-variant prior bit-check, indicates
-# MIXING/convergence (try longer chains), not a target-posterior difference.
+# One task: the driver runs the 16-cell grid side by side, one cell per CPU, and
+# saves each cell as it finishes. BUDGET: a pilot sets each chain's length, up to
+# 2 million iterations; expect 1-3 hours a cell, or about 5 at that cap. The
+# weighted moves (MARGINAL_K_OVL_EXTRA) take far longer per iteration: time one
+# cell first, then raise --time and MARGINAL_K_OVL_MAXHOURS together.
+# A FAIL is a real difference between the arms, or a chain that has not mixed.
 #
 # PRE-BUILD ON THE LOGIN NODE first (feedback_pkgload_prebuild) — the driver
 # pkgload::load_all()s the in-tree build; the guard below refuses to recompile.

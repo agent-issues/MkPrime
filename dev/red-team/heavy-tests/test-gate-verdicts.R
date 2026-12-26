@@ -339,6 +339,24 @@ ok("T-OVL: p INCONCLUSIVE in every cell is not a PASS",
    r$status != 0L &&
      Read(wd, MK, "T-OVL-gated-verdict.txt")[[1L]] == "INCONCLUSIVE")
 
+wd <- Sandbox(c(
+  "MkPrimeData <- function(x, ...) x",
+  "MkPrimeModel <- function(...) NULL",
+  "MkPrimeMCMC <- function(...) NULL",
+  "RunMkPrime <- function(mkd, tree, ...) {",
+  "  n <- if (length(tree$tip.label) == 8L) 5000 else 300", # below the ESS targets
+  "  list(samples = cbind(tree_length = rnorm(n), rate_log_sd = rnorm(n),",
+  "                       p = rnorm(n)))",
+  "}"
+))
+r <- Run(wd, ovl, env = c(MARGINAL_K_OVL_NTIP = "8,16",
+                          MARGINAL_K_OVL_NCHAR = "24",
+                          MARGINAL_K_OVL_REP = "2"))
+ok("T-OVL: 8-tip cells cannot pass a grid with no conclusive 16-tip cell",
+   r$status != 0L && grepl("inconclusive params: 6 / 12", r$text) &&
+     !grepl("SUSPECT", r$text) &&
+     Read(wd, MK, "T-OVL-gated-verdict.txt")[[1L]] == "INCONCLUSIVE")
+
 wd <- Sandbox("LoadMkPrime <- function(pkgRoot = '.') stop('no build')")
 writeLines("PASS", file.path(wd, MK, "T-OVL-gated-verdict.txt"))
 r <- Run(wd, ovl)

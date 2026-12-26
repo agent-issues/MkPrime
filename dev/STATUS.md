@@ -71,7 +71,11 @@ deferred to v1.x — not in v1.
   PASS as of feat/marginal-k landing.
 - Posterior overlap vs sampled-k (§7.2): driver at
   `dev/red-team/heavy-tests/marginal-k/T-OVL-sampled-vs-marginal.R`.
-  Not yet run; companion sbatch script is Stage 2 work.
+  Has run, never PASSed: FAIL on Hamilton (2026-06-02, the freeze below); then,
+  redesigned, a gated `p` FAIL (d_sd 3.18) that a longer run left inconclusive and
+  an unexplained moves-on FAIL (2026-06-02, Phase 2 below). At the same budget on
+  `aa601da5` the grid was INCONCLUSIVE, with 8 of 48 comparisons conclusive
+  (agent-issues/MkPrime#719).
 - Model A SBC on p (§7.3): **VALIDATED CLEAN (2026-05-31).** Two bugs were
   found and fixed en route: MARGINAL-K-INIT-001 (init-logLik freeze, 8a26872)
   and MARGINAL-K-TRUNC-001 (geometric truncation normaliser, e5ebf90). Post-fix
@@ -292,17 +296,26 @@ a Gibbs move corrupts. Precise escape dynamics a follow-up.
   (`preorder_into`) and commit (`preorder_weighted_impl`) canonicalisers are equivalent
   (bit-identical marginal LL 1e-9 over 90 topologies + arbitrary edge orders); Test 3 proves
   committed LL coherent across 300 fires/move; and all weighted-move CONSTRUCTION (rewiring,
-  Hastings) is shared with the validated sampled_k path (so the re-enable adds no
+  Hastings) is shared with the sampled_k path (so the re-enable adds no
   mode-specific error). Absolute rewiring/Hastings correctness is INHERITED from sampled_k,
   not re-proven here; the thin residual (non-chosen bin-midpoint candidates never
   independently recomputed) is mode-independent and non-blocking.
   Full suite FAIL=0. **Overnight overlap (confirmatory):** structurally UNDERPOWERED on
   marginal_k's skewed/slow params -- marginal-p-ESS fell to 45-72 at 200k (no Gibbs-p;
   mh_logit_p mixes p poorly), p d_sd swung 1.25-8.62 on ESS noise; one moves-on rate_log_sd
-  FAIL (d_sd=6.86 @ ESS~300) is the same moderate-ESS d_sd-test artifact (settled by Test 5),
+  FAIL (d_sd=6.86 @ ESS~300) is the same moderate-ESS d_sd-test artifact (settled by Test 5)
+  [unsupported: see the correction below],
   not a re-enabled-move bug; where ESS is adequate all params agree. Load-bearing evidence =
   RB identity + deterministic checks; overlap is supporting. Follow-ups (non-blocking): raise
   the harness sd-test ESS floor; a better marginal-p move.
+  **CORRECTION (agent-issues/MkPrime#720): the moves-on FAIL is unexplained, and the artifact
+  verdict is unsupported.** The Hastings code "inherited from sampled_k" was wrong for all four
+  moves at the time (`weighted_spr`: `36ac030`, `c6b9fc9`, #20; the others: `03cb226`, #158,
+  PR #169), and sampled_k also ran `gibbs_spr` and `gibbs_subtree_swap` before they were made
+  π-invariant (#19, #21). It is not shown that this caused the FAIL. The current kernels are
+  not implicated: `tests/testthat/test-*-invariance.R` test them against known targets, some
+  at β = 0 only and none under marginal_k. Details:
+  `dev/red-team/heavy-tests/marginal-k/OVERNIGHT-DECISION-RULES.md`.
 
 - **Phase 3 — data-augmentation Gibbs-p for marginal_k: BUILT & CORRECTNESS-VERIFIED, but
   OPT-IN / DEFAULT-OFF (2026-06-03, `gibbs_p_marginal` case 35).** Under marginal_k the latent
@@ -385,7 +398,7 @@ too. **No longer Tier-2; together these block the marginal_k production default
 and are the gating bugs for v1 marginal-k.**
 
 **Empirical performance.** Hyperparameter-level identity vs sampled-k:
-heavy-test PENDING (T-OVL). Per-character u not sampled — explicit
+no T-OVL PASS yet (see Testing above). Per-character u not sampled — explicit
 non-feature; sampled-k mode remains for users who need per-char u_post.
 
 **Evaluation.** Default mode for the geometric arm at scale (≥ 100 tips).
@@ -401,7 +414,7 @@ dropped from the `.BuildMoves` schedule. Case 30 (`mh_logit_p`) gets the
 redistributed weight since `p` now dominates `u_max(p)`.
 
 **Open follow-ups.**
-- PR-C: T-OVL + sampled_k SBC validation — **DONE 2026-06-02.** 2-batch PASS
+- PR-C: sampled_k SBC validation — **DONE 2026-06-02** (T-OVL: no PASS yet). 2-batch PASS
   (see Stage-2 RESULT block above); T-OVL unblocked by freeze-fix, RB-equivalence
   load-bearing. Hamilton Model A SBC for `marginal_k + geometric` **DONE
   2026-06-04** (p AD = 0.862 PASS; see Hamilton Model A SBC bullet above).
