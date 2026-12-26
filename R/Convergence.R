@@ -326,6 +326,24 @@ print.MkpDiagnostics <- function(x, ...) {
   list(streak = streak, stop = streak >= .kConvergenceStreak)
 }
 
+# A criterion is judged only at convergence checks, so a job that sets one but
+# makes no checks would never stop for it.
+.RequireChecks <- function(mcmc) {
+  criteria <- c("minEss", "maxRhat", "minTreeEss")
+  set <- criteria[!vapply(criteria, function(x) is.null(mcmc[[x]]),
+                          logical(1))]
+  if (length(set) && !isTRUE(mcmc$checkEvery > 0)) {
+    cli::cli_abort(c(
+      "{.arg {set}} cannot stop the job, as {.arg checkEvery} allows no \\
+       convergence checks.",
+      "i" = "Set {.arg checkEvery} to a positive integer, or {.arg {set}} \\
+             to {.code NULL}."
+    ))
+  }
+  invisible()
+}
+
+
 # Iterations the runs' logs reach, summed over runs. Rows would undercount
 # once a worker adapts its thin, which the parent does not see (#506).
 .LogIterations <- function(perRunSamples) {
@@ -525,6 +543,43 @@ print.MkpDiagnostics <- function(x, ...) {
   }
   # Return:
   "max_iter"
+}
+
+
+#' Has a job already converged on what is now asked of it?
+#'
+#' Runs that a parallel job stops on convergence are recorded as
+#' `"cancelled"`, so only the job can say that they converged.
+#'
+#' @param stopReason Character giving the job's stop reason.
+#' @param runs List of the runs that the job returned.
+#' @param verdict List that `.JobVerdict()` returned when the job was saved.
+#' @param mcmc The `MkPrimeMCMC` settings in force.
+#' @return `.JobVerdict()` returns the criteria and `nIter` under which the job
+#' converged, or `NULL` if it did not or if any run is missing.
+#' `.JobStillConverged()` returns `FALSE` if there is no such verdict, if a
+#' criterion is new or stricter, if none is left, or if `nIter` is higher.
+#' @keywords internal
+.JobVerdict <- function(stopReason, runs, mcmc) {
+  if (!identical(stopReason, "converged") || length(runs) < mcmc$nRuns) {
+    return(NULL)
+  }
+  # Return:
+  c(.StreakCriteria(mcmc), list(nIter = mcmc$nIter))
+}
+
+#' @rdname dot-JobVerdict
+#' @keywords internal
+.JobStillConverged <- function(verdict, mcmc) {
+  now <- .StreakCriteria(mcmc)
+  if (is.null(verdict) || !any(lengths(now))) return(FALSE)
+  Met <- function(criterion, NoStricter) {
+    !length(now[[criterion]]) ||
+      isTRUE(NoStricter(now[[criterion]], verdict[[criterion]]))
+  }
+  # Return:
+  Met("minEss", `<=`) && Met("maxRhat", `>=`) && Met("minTreeEss", `<=`) &&
+    mcmc$nIter <= verdict$nIter
 }
 
 

@@ -380,6 +380,7 @@ RunMkPrime <- function(data, tree = NULL,
   }
   isStreaming     <- TRUE
   convWindowSize  <- .ComputeConvWindowSize(mcmc)
+  .RequireChecks(mcmc)
   .WarnUnreachableCriteria(mcmc)
 
   # Per-run tree files (mirrors per-run log convention).  Each run writes
@@ -596,7 +597,8 @@ RunMkPrime <- function(data, tree = NULL,
                                           mcmc$checkpointFile, launchTimes)
         .SaveCheckpoint(.WithDroppedRuns(runs, launchRuns, drops), mcmc,
                         actualIter, paramNames, mcmc$checkpointFile,
-                        model = model)
+                        model = model,
+                        verdict = .JobVerdict(stopReason, runs, mcmc))
       }
     } else if (nRuns >= 2L && !is.null(mcmc$maxRhat)) {
       # M-146: cross-run R-hat convergence orchestrator
@@ -1605,6 +1607,8 @@ RunMkPrime <- function(data, tree = NULL,
   tuningEverMoved  <- r$tuningEverMoved %||% FALSE
   tuningFreezeStreak <- r$tuningFreezeStreak %||% 0L
   convStreak       <- .ResumedStreak(r, mcmc)
+  # A checkpoint that predates the count may hold rows its streak counted.
+  checkedIdx       <- min(r$checked_idx %||% savedIdx, savedIdx)
   priorSampleSec   <- r$sample_sec %||% 0
   warnedStuckTopology <- r$warnedStuckTopology %||% FALSE
   tuningCandidates <- list()
@@ -2474,8 +2478,11 @@ RunMkPrime <- function(data, tree = NULL,
           ))
         }
         convVerdict  <- .ConvergenceStreak(
-          convStreak, diagCheck$converged || diagCheck$singleTopology
+          convStreak, diagCheck$converged || diagCheck$singleTopology,
+          fresh = r$saved_idx > checkedIdx
         )
+        checkedIdx   <- r$saved_idx
+        r$checked_idx <- checkedIdx
         convStreak   <- convVerdict[["streak"]]
         r$convStreak <- convStreak
         r$streak_criteria <- .StreakCriteria(mcmc)
@@ -2678,17 +2685,20 @@ RunMkPrime <- function(data, tree = NULL,
     innerMcmc$handOff <- is.null(mcmc$minEss) && is.null(mcmc$minTreeEss)
     innerMcmc$stuckHandOff <- TRUE
 
+    # A run not reached may hold samples from before a resume. .BuildResult()
+    # omits, and records, one that never started.
+    OutOfTime <- function(runs) {
+      iters <- vapply(runs, function(r) as.numeric(r$actual_iter %||% 0), 0)
+      list(runs = runs, stopReason = "max_time", actualIter = max(iters))
+    }
+
     for (run in seq_len(nRuns)) {
       if (.StillConverged(runs[[run]], innerMcmc)) next
       # maxTime bounds the job, not each run: without this the true ceiling
       # is nRuns * maxTime, which overruns an external wall clock.
       innerMcmc$maxTime <- .RemainingBudget(mcmc$maxTime, startTime)
       if (.BudgetSpent(innerMcmc$maxTime, run, nRuns)) {
-        return(list(runs = runs[seq_len(run - 1L)],
-                    stopReason = "max_time",
-                    actualIter = max(vapply(runs[seq_len(run - 1L)],
-                                            function(r) r$actual_iter %||% 0L,
-                                            numeric(1)))))
+        return(OutOfTime(runs))
       }
 
       runs[[run]] <- .RunMkPrimeSingleRun(
@@ -2717,9 +2727,7 @@ RunMkPrime <- function(data, tree = NULL,
 
       # The budget is spent; remaining runs would each start a fresh one.
       if (.BudgetSpentDuring(runs[[run]]$stop_reason, run, nRuns)) {
-        return(list(runs = runs[seq_len(run)],
-                    stopReason = "max_time",
-                    actualIter = runs[[run]]$actual_iter))
+        return(OutOfTime(runs))
       }
     }
 
@@ -2750,6 +2758,7 @@ RunMkPrime <- function(data, tree = NULL,
   # --- Phase 2: cross-run R-hat loop ---
   if (!is.null(shared)) shared$serialPhase <- 2L
   convStreak <- 0L
+  checkedIters <- 0
   repeat {
     if (tooShort) {
       return(list(runs = runs,
@@ -2760,7 +2769,12 @@ RunMkPrime <- function(data, tree = NULL,
     # The logs hold no trees, so minTreeEss is judged on the runs (#505).
     met <- !is.null(diagCheck) && diagCheck$converged &&
       .CrossRunTreesMet(runs, mcmc)
-    convStreak <- .ConvergenceStreak(convStreak, met)
+    # Epochs space these checks, so any new row will do. The parallel parent
+    # polls by the clock, and waits for a checkEvery's worth.
+    loggedIters <- .LogIterations(diagCheck$perRunSamples)
+    convStreak <- .ConvergenceStreak(convStreak, met,
+                                     fresh = loggedIters > checkedIters)
+    checkedIters <- loggedIters
     if (convStreak[["stop"]]) {
       return(list(runs = runs,
                   stopReason = "converged",
@@ -2804,7 +2818,9 @@ RunMkPrime <- function(data, tree = NULL,
     epochMcmc$minEss  <- NULL
     epochMcmc$jobNIter <- mcmc$nIter
 
-    for (run in seq_len(nRuns)) {
+    # Shortest first: R-hat compares the runs over the length of the shortest,
+    # so resumes that each have time for one run must not all extend run 1.
+    for (run in order(startIters)) {
       epochEnd <- startIters[run] + epochSize - 1L
       if (is.finite(mcmc$nIter)) epochEnd <- min(epochEnd, mcmc$nIter)
       epochMcmc$nIter <- epochEnd
@@ -2838,6 +2854,8 @@ RunMkPrime <- function(data, tree = NULL,
       }
       startIters[run] <- runs[[run]]$actual_iter + 1L
       tooShort <- tooShort || runs[[run]]$stop_reason == "too_short"
+      # Each later run would overrun by a batch.
+      if (isTRUE(.RemainingBudget(mcmc$maxTime, startTime) <= 0)) break
     }
 
     # Checkpoint after each epoch (M-149 #6: record serialPhase = 2)
@@ -3618,6 +3636,9 @@ RunMkPrime <- function(data, tree = NULL,
 
   combined <- do.call(rbind, perRunSamples)
   ess <- .EssMatrix(combined)
+  # Joined to a run that moved, a run stuck near its mean would leave no trace.
+  stuck <- lapply(perRunSamples, function(s) apply(s, 2, .IsConstant))
+  ess[Reduce(`|`, stuck)] <- NA_real_
 
   # Exclude kPrime nuisance parameters from convergence criteria (M-098)
   isConvParam <- .ConvergenceTier(names(ess), mcmc$fixedCols) == "gate"
@@ -3861,13 +3882,17 @@ RunMkPrime <- function(data, tree = NULL,
        sampling: {unstarted}.",
       "i" = "The job stopped ({.val {stopReason}}) before the first batch."
     ))
-    drops <- rbind(drops, data.frame(
-      run     = unstarted,
-      reason  = "unstarted",
-      message = "",
-      wait_s  = 0,
-      stringsAsFactors = FALSE
-    ))
+    # A resumed job may know why an earlier one lost the run.
+    records <- lapply(which(!usable), function(i) {
+      runs[[i]]$dropped %||% data.frame(
+        run     = runIdx[i],
+        reason  = "unstarted",
+        message = "",
+        wait_s  = 0,
+        stringsAsFactors = FALSE
+      )
+    })
+    drops <- do.call(rbind, c(list(drops), records))
     if (length(logFilePaths) == length(runs)) {
       logFilePaths <- logFilePaths[usable]
     }
@@ -4265,7 +4290,8 @@ RunMkPrime <- function(data, tree = NULL,
 .SaveCheckpoint <- function(runs, mcmc, iter, paramNames, file,
                             moveWeights = NULL, phase = NULL,
                             model = NULL, serialPhase = NULL,
-                            likelihoodVersion = .likelihoodVersion) {
+                            likelihoodVersion = .likelihoodVersion,
+                            verdict = NULL) {
   isStreaming <- !is.null(mcmc$logFile)
 
   serialRuns <- lapply(runs, function(r) {
@@ -4334,6 +4360,7 @@ RunMkPrime <- function(data, tree = NULL,
   if (!is.null(phase))        payload$phase        <- phase
   if (!is.null(model))        payload$model        <- model
   if (!is.null(serialPhase))  payload$serialPhase  <- serialPhase
+  if (!is.null(verdict))      payload$verdict      <- verdict
 
   # Atomic write: save to a sibling .tmp first, then rename over the target.
   # file.rename() is atomic on POSIX and on Windows (same-volume).  This is
@@ -4633,12 +4660,15 @@ RunMkPrime <- function(data, tree = NULL,
     !identical(override[[f]], mcmc[[f]])
   }, logical(1))
   fields <- names(override)[differs]
-  applied <- intersect(fields, .kResumableMcmc)
+  # A job that made no checks needs some before it can take on a criterion.
+  resumable <- c(.kResumableMcmc,
+                 if (!isTRUE(mcmc$checkEvery > 0)) "checkEvery")
+  applied <- intersect(fields, resumable)
   # In a whole MkPrimeMCMC object, NULL and "auto" are unresolved defaults,
   # not a request to change what the run resolved them to.
   kept <- Filter(function(f) {
     !is.null(override[[f]]) && !identical(override[[f]], "auto")
-  }, setdiff(fields, .kResumableMcmc))
+  }, setdiff(fields, resumable))
   for (f in applied) {
     mcmc[f] <- list(override[[f]])
   }
@@ -4685,7 +4715,8 @@ RunMkPrime <- function(data, tree = NULL,
 #'   settings, or an `MkPrimeMCMC` object (or a named list of its fields)
 #'   whose run-bounding settings -- `nIter`, `maxTime`, `minEss`,
 #'   `minTreeEss`, `cancelFile`, `nCore`, `pollInterval`, `cancelGrace`,
-#'   `progressFn` and `plotEvery` -- replace the checkpoint's.  Other
+#'   `progressFn` and `plotEvery` -- replace the checkpoint's, as does
+#'   `checkEvery` if the checkpoint made no convergence checks.  Other
 #'   settings fix the sampler and are kept from the checkpoint, with a
 #'   warning where they differ.  [RunMkPrime()] passes the options it was
 #'   given when it resumes automatically.
@@ -4797,6 +4828,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   checkpoint <- .RebaseCheckpoint(checkpoint, checkpointFile, runDir)
   runs <- checkpoint$runs
   mcmc <- .ResumeMcmc(checkpoint$mcmc, mcmcOverride)
+  .RequireChecks(mcmc)
   .ClearObeyedCancelFile(mcmc$cancelFile, checkpoint$runs)
   mcmc$tipLabels <- rownames(mkd$matrix)
   for (f in c("logFile", "treeFile", "checkpointFile")) {
@@ -5041,9 +5073,14 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
     }
   }
 
-  if (is.finite(mcmc$nIter) && all(perRunStarts > mcmc$nIter)) {
+  # A converged job whose log is lost has no samples left to return.
+  jobConverged <- isStreaming && !logsRecreated &&
+    .JobStillConverged(checkpoint$verdict, mcmc)
+  if (jobConverged ||
+      is.finite(mcmc$nIter) && all(perRunStarts > mcmc$nIter)) {
     result <- .BuildResult(runs, model, mkd, mcmc, paramNames, logFilePaths,
-                           max(perRunStarts) - 1L, "max_iter")
+                           max(perRunStarts) - 1L,
+                           if (jobConverged) "converged" else "max_iter")
     return(if (ownLog) .LoadLogSamples(result, logFilePaths) else result)
   }
 
@@ -5082,7 +5119,8 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
                                           parResult$launchTimes)
         .SaveCheckpoint(.WithDroppedRuns(runs, launchRuns, drops), mcmc,
                         actualIter, paramNames, mcmc$checkpointFile,
-                        model = model)
+                        model = model,
+                        verdict = .JobVerdict(stopReason, runs, mcmc))
       }
     } else if (isStreaming && nRuns >= 2L && !is.null(mcmc$maxRhat)) {
       # M-146: cross-run R-hat convergence orchestrator

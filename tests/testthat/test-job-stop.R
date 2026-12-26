@@ -378,7 +378,8 @@ test_that("serial runs reach the R-hat phase only if they agree (#195)", {
       },
       .CheckConvergenceFromLogs = function(...) {
         phase2$calls <- phase2$calls + 1L
-        list(converged = TRUE, maxRhat = 1)
+        row <- matrix(0, dimnames = list(1000 * phase2$calls, "tree_length"))
+        list(converged = TRUE, maxRhat = 1, perRunSamples = list(row, row))
       }
     )
     mcmc <- list(nRuns = 2L, nIter = 5000L, checkEvery = 1000L,
