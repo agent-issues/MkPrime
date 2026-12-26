@@ -1,4 +1,5 @@
-# Parallel jobs that lose a run: the survivors keep their own logs (#690).
+# Parallel jobs that lose a run: the survivors keep their own logs (#690), are
+# still judged for convergence (#587), and the loss outlasts a resume (#648).
 
 .ShortJob <- function(...) {
   settings <- list(
@@ -76,4 +77,173 @@ test_that("a run that never started is reported by its own number (#690)", {
   ) |>
     expect_warning("No runs produced output")
   expect_identical(res$dropped_runs$run, 2:3)
+})
+
+test_that("surviving runs are judged once a worker dies (#587)", {
+  skip_without_workers()
+  local_time_limit(60)
+  set.seed(587)
+  # Run 2 dies in warmup, before it logs a sample.
+  res <- allow_warning(
+    RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
+      nRuns = 3L, nCore = 3L, nIter = Inf, minEss = 20, maxRhat = 2,
+      maxTime = 15, progressFn = .KillRuns(2L)
+    )),
+    "Run 2 produced no result|maxWarmup"
+  )
+  expect_identical(res$stop_reason, "converged")
+  expect_identical(res$dropped_runs$run, 2L)
+  expect_length(res$per_run, 2L)
+})
+
+test_that("a lost run's iterations do not hold back the next check (#587)", {
+  skip_without_workers()
+  local_time_limit(60)
+  realCheck <- .CheckConvergenceFromLogs
+  realStreak <- .ConvergenceStreak
+  nCompared <- 0L
+  fresh <- logical(0)
+  # The survivors, and only they, converge.
+  local_mocked_bindings(
+    .CheckConvergenceFromLogs = function(logFilePaths, ...) {
+      nCompared <<- length(logFilePaths)
+      check <- realCheck(logFilePaths, ...)
+      if (!is.null(check)) check$converged <- nCompared == 2L
+      check
+    },
+    .ConvergenceStreak = function(streak, met, isFresh) {
+      if (nCompared == 2L) fresh <<- c(fresh, isFresh)
+      realStreak(streak, met, isFresh)
+    }
+  )
+  set.seed(5874)
+  res <- allow_warning(
+    RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
+      nRuns = 3L, nCore = 3L, nIter = Inf, maxRhat = 1.01,
+      progressFn = .KillRuns(2L, 10000L)
+    )),
+    "Run 2 produced no result|maxWarmup|incomplete final row"
+  )
+  expect_true(fresh[1])
+  expect_identical(res$stop_reason, "converged")
+})
+
+test_that("an unbounded job ends once R-hat can never be judged (#587)", {
+  skip_without_workers()
+  local_time_limit(60)
+  cancelFile <- withr::local_tempfile()
+  # Frees a job that would otherwise never end.
+  guard <- callr::r_bg(function(file) {
+    Sys.sleep(20)
+    file.create(file)
+  }, list(cancelFile))
+  withr::defer(guard$kill())
+  set.seed(5871)
+  warns <- testthat::capture_warnings(
+    res <- RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
+      nRuns = 2L, nCore = 2L, nIter = Inf, maxTime = NULL, maxRhat = 1.01,
+      cancelFile = cancelFile, progressFn = .KillRuns(2L)
+    ))
+  )
+  expect_false(file.exists(cancelFile))
+  expect_match(warns, "maxRhat.+can no longer be", all = FALSE)
+  expect_false(res$stop_reason %in% c("converged", "cancelled"))
+  # The run that lived is returned.
+  expect_gt(res$nSamples, 0L)
+  expect_identical(res$dropped_runs$run, 2L)
+})
+
+test_that("a lone survivor carries on to a limit that will end it (#587)", {
+  skip_without_workers()
+  local_time_limit(60)
+  set.seed(5873)
+  warns <- testthat::capture_warnings(
+    res <- RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
+      nRuns = 2L, nCore = 2L, maxRhat = 1.01, progressFn = .KillRuns(2L)
+    ))
+  )
+  expect_match(warns, "The job will stop only at", all = FALSE)
+  expect_identical(res$stop_reason, "max_iter")
+  expect_identical(res$actual_iter, 3000L)
+})
+
+test_that("a lone survivor stuck on one topology ends the job (#587)", {
+  skip_without_workers()
+  skip_if_not_installed("TreeDist")
+  local_time_limit(60)
+  # Every character is congruent with one tree, on which each run settles.
+  tree <- BalancedTree(6)
+  splits <- as.logical(as.Splits(tree))
+  mat <- t(splits[rep_len(seq_len(nrow(splits)), 160L), ]) * 1L
+  rownames(mat) <- TipLabels(tree)
+  set.seed(5872)
+  warns <- testthat::capture_warnings(
+    res <- RunMkPrime(MatrixToPhyDat(mat), mcmc = .ShortJob(
+      nRuns = 2L, nCore = 2L, nIter = Inf, minTreeEss = 50,
+      progressFn = .KillRuns(2L)
+    ))
+  )
+  expect_identical(res$stop_reason, "single_topology")
+  expect_match(warns, "only run to survive", all = FALSE)
+})
+
+test_that("a resume records the runs it drops (#648)", {
+  skip_without_workers()
+  local_time_limit(60)
+  dir <- withr::local_tempdir()
+  ckp <- file.path(dir, "job.ckp")
+  allowed <- "Run 3 produced no result|maxWarmup"
+  set.seed(648)
+  allow_warning(
+    RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
+      nRuns = 3L, nCore = 3L, nIter = 1000L, checkpointFile = ckp
+    )),
+    allowed
+  )
+  res <- allow_warning(
+    ResumeMkPrime(ckp, .mkp_test_pd(), mcmc = list(
+      nIter = 3000L, progressFn = .KillRuns(3L, 2000L)
+    )),
+    allowed
+  )
+  expect_length(res$per_run, 2L)
+  expect_identical(res$dropped_runs$run, 3L)
+  expect_identical(res$dropped_runs$reason, "errored")
+  capture.output(expect_message(print(res), "run 3 \\(errored\\)"))
+
+  # Launched again and left alone, it is no longer dropped.
+  res <- allow_warning(
+    ResumeMkPrime(ckp, .mkp_test_pd(),
+                  mcmc = list(nIter = 3500L, progressFn = NULL)),
+    allowed
+  )
+  expect_equal(nrow(res$dropped_runs), 0L)
+  expect_length(res$per_run, 3L)
+})
+
+test_that("a run dropped before the checkpoint stays on record (#648)", {
+  skip_without_workers()
+  local_time_limit(60)
+  dir <- withr::local_tempdir()
+  ckp <- file.path(dir, "job.ckp")
+  allowed <- "Run 3 produced no result|maxWarmup|maxTime|never be met"
+  set.seed(6481)
+  allow_warning(
+    RunMkPrime(.mkp_test_pd(), .mkp_test_tree(), mcmc = .ShortJob(
+      nRuns = 3L, nCore = 3L, nIter = 2000L, checkpointFile = ckp,
+      maxRhat = 1.0001, progressFn = .KillRuns(3L, 1000L)
+    )),
+    allowed
+  )
+  # The time runs out during run 1, so a serial resume never reaches run 3.
+  res <- allow_warning(
+    ResumeMkPrime(ckp, .mkp_test_pd(), mcmc = list(
+      nIter = 1e7, minEss = 1e6, maxTime = 3, nCore = 1L, progressFn = NULL
+    )),
+    allowed
+  )
+  expect_identical(res$stop_reason, "max_time")
+  expect_identical(
+    res$dropped_runs$reason[res$dropped_runs$run == 3L], "errored"
+  )
 })

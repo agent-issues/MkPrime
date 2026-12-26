@@ -230,10 +230,9 @@
 #'   convergence. If `nRuns == 1`, `nCore` is ignored (within-run
 #'   parallelism is a separate facility). When `nRuns > nCore`, runs are
 #'   dispatched from a rolling pool of `nCore` workers: as each finishes,
-#'   the next pending run launches in its place. Cross-run convergence
-#'   (`maxRhat`) cannot trigger early in this regime — it activates only
-#'   once every run has produced samples — so prefer `nRuns <= nCore`
-#'   when convergence-based early stopping matters.
+#'   the next pending run launches in its place. With `maxRhat`, which
+#'   compares every run, runs take turns on the cores instead; this converges
+#'   later than `nRuns <= nCore` would.
 #'
 #'   **Parallel runs are fully resumable.** Each callr worker writes its
 #'   own per-run `.ckp` file every `checkEvery` iterations (paths derived

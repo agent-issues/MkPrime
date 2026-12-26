@@ -330,10 +330,9 @@ processes via \code{\link[callr:r_bg]{callr::r_bg()}} and the parent process pol
 convergence. If \code{nRuns == 1}, \code{nCore} is ignored (within-run
 parallelism is a separate facility). When \code{nRuns > nCore}, runs are
 dispatched from a rolling pool of \code{nCore} workers: as each finishes,
-the next pending run launches in its place. Cross-run convergence
-(\code{maxRhat}) cannot trigger early in this regime — it activates only
-once every run has produced samples — so prefer \code{nRuns <= nCore}
-when convergence-based early stopping matters.
+the next pending run launches in its place. With \code{maxRhat}, which
+compares every run, runs take turns on the cores instead; this converges
+later than \code{nRuns <= nCore} would.
 
 \strong{Parallel runs are fully resumable.} Each callr worker writes its
 own per-run \code{.ckp} file every \code{checkEvery} iterations (paths derived

@@ -21,8 +21,9 @@
 )
 }
 \value{
-On success, a list with \code{runs}, \code{stopReason}, \code{actualIter}.
-On interrupt, the string \code{"interrupted"} (after storing recovery
+On success, a list with \code{runs}, \code{logFilePaths}, \code{stopReason},
+\code{actualIter}, \code{drops} and \code{launchTimes}; a parallel job's \code{logFilePaths}
+are those of the runs it returns. On interrupt, the string \code{"interrupted"} (after storing recovery
 metadata in \code{.mkp_env}).
 }
 \description{

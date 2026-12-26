@@ -92,7 +92,10 @@ stopped; with \code{nRuns > 1}, each \verb{$per_run} entry's \code{stop_reason} 
 that run did, and is \code{"cancelled"} for a parallel run stopped by the
 job's own decision. A run stops with \code{"too_short"}, and a warning, when
 a tuning round cannot end before \code{nIter}, and with \code{"single_topology"}
-when stuck on one topology (see \code{\link[=MkPrimeMCMC]{MkPrimeMCMC()}}). \verb{$acceptance}, and with
+when stuck on one topology (see \code{\link[=MkPrimeMCMC]{MkPrimeMCMC()}}); a parallel job stops
+with \code{"too_few_runs"} when so many workers have failed that \code{maxRhat}
+cannot be judged and nothing else would end it. \verb{$dropped_runs} lists the
+runs missing from the result, and why. \verb{$acceptance}, and with
 \code{nChains > 1} \verb{$chain_acceptance}, give each move's acceptance rate over
 the Sample phase alone.
 }
@@ -130,6 +133,15 @@ result <- RunMkPrime(data, tree, nRuns = 4L, nCore = 4L)
 options(mc.cores = 4L)
 result <- RunMkPrime(data, tree, nRuns = 4L)
 }\if{html}{\out{</div>}}
+
+With \code{maxRhat} and more runs than cores, runs take turns: one that has
+sampled for its turn (at least five \code{pollInterval}s) returns to the queue,
+so that every run can be compared.
+
+If a worker fails, its run is dropped with a warning, and convergence is
+judged on the runs that remain. \code{maxRhat} needs two: with fewer, the job
+carries on to \code{nIter} or \code{maxTime}, or stops if it has neither. A resume
+launches dropped runs again.
 \subsection{HPC usage}{
 
 Submit one R job per node from your scheduler (SLURM/PBS/LSF) and set
