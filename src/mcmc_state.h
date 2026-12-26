@@ -705,8 +705,9 @@ double cpp_log_likelihood_marginal(
 //   Tier 1 — per-(char, ko) `charLLCache` (Option A', shipped in PR-B):
 //     Stores the raw per-(transformational char, k-offset) log-likelihood
 //     after ascertainment + relabelling corrections. Invalidated by every
-//     move except case 30 (mh_logit_p) — a p-move only changes the
-//     `log P(u | p)` weights consumed by the per-character logSumExp.
+//     move that keeps_char_ll() does not name; a rejection restores it. A
+//     p-move only changes the `log P(u | p)` weights consumed by the
+//     per-character logSumExp.
 //     Lives on `McmcState::charLLCache` (vector<double>) +
 //     `McmcState::charLLNCand` (vector<int>) +
 //     `McmcState::charLLCacheReady` (bool).
@@ -735,7 +736,8 @@ double cpp_log_likelihood_marginal(
 //   | tree topology (5, 6, ...)   | invalidate_all   | invalidate_all        |
 //   | branch length (0, 4, 23..)  | invalidate_all   | invalidate_all        |
 //   | rate_log_sd (2, 31, 34)     | invalidate_all   | invalidate_all        |
-//   | rate_loss (1)               | invalidate_all   | invalidate_neo_only   |
+//   | rate_loss (1, 40)           | valid            | invalidate_neo_only   |
+//   | extension parameters (41)   | valid            | valid                 |
 //   | rate_neo (3)                | invalidate_all   | invalidate_all        |
 //
 // Memory ceiling: Lazy allocation per ko slice. Worst case at 150 tips,

@@ -266,10 +266,8 @@ struct McmcState {
   // re-derive the support at their own p with marginal_support_at_p).
   // `charLLCacheReady` is
   // true iff the cache is consistent with the current
-  // (parent, child, edgeLen, rateLoss, rateLogSd, rateNeo) — that is, the
-  // cache is invalidated on every move except case 30 (mh_logit_p), since
-  // a p-move only changes the per-character weights `log P(u | p)`, not
-  // the raw per-(char, k') LLs.
+  // (parent, child, edgeLen, rateLogSd, rateNeo), which every move may change
+  // but those that keeps_char_ll() names.
   //
   // The cache lets the marginal evaluator skip the helper call inside
   // case 30, recomputing only the per-character logSumExp against the new
@@ -277,6 +275,10 @@ struct McmcState {
   std::vector<double> charLLCache;
   std::vector<int>    charLLNCand;
   bool                charLLCacheReady = false;
+  // The cache of the state a move started from, for do_move_impl to put back
+  // if it rejects.
+  std::vector<double> charLLCacheSaved;
+  std::vector<int>    charLLNCandSaved;
 
   // -----------------------------------------------------------------------
   // Marginal-k Tier 2 cache (Option A — per-(partition, node, ko) partial
@@ -5407,6 +5409,25 @@ static bool block_kprime_shift_impl(McmcData* data, McmcState* state,
 // Likelihood calls use vectors directly (no IntegerMatrix construction).
 // ---------------------------------------------------------------------------
 
+// Whether a move leaves the raw per-(char, k') log-likelihoods of the charLL
+// cache as they were. They depend on the tree, its branch lengths,
+// rate_log_sd and rate_neo; not on p, on rate_loss, which only neomorphic
+// partitions read, or on extension parameters.
+static bool keeps_char_ll(int moveType, int charIdx) {
+  switch (moveType) {
+    case 1:   // rate_loss
+    case 30:  // mh_logit_p
+    case 35:  // gibbs_p_marginal
+    case 41:  // extension move
+      return true;
+    case 40:  // scale_param
+      return is_ext_scalar(charIdx) || (charIdx >= 0 &&
+        kScalarParams[charIdx].field == &McmcState::rateLoss);
+    default:
+      return false;
+  }
+}
+
 static bool do_move_impl(McmcData* data, McmcState* state,
                          int moveType, int charIdx,
                          double scaleTuning, double betaSimplexTuning,
@@ -5446,19 +5467,22 @@ static bool do_move_impl(McmcData* data, McmcState* state,
     return false;
   }
 
-  // Marginal-k: the charLL cache holds raw per-(char, k') LLs derived
-  // from (parent, child, edgeLen, rateLoss, rateLogSd, rateNeo, betaScale)
-  // but NOT from p. Only case 30 (mh_logit_p) leaves it valid
-  // post-proposal. Defensively invalidate at the top for every other
-  // move; the marginal evaluator will rebuild on the next call. Cost on
-  // infeasible early-return moves: at most one wasted rebuild on the
-  // next call, which is acceptable.
+  // Marginal-k: a move that may change the raw per-(char, k') LLs starts with
+  // the charLL cache cold, and the marginal evaluator refills it at the
+  // proposal. The current state's cache is set aside for a rejection to
+  // restore. A move that returns early leaves the cache cold, which costs one
+  // refill.
   //
   // FU-3 (Option A Tier 2): the per-(node, ko) Felsenstein CL cache is
   // governed by the same invariance proof as charLLCache — see
-  // dev/red-team/proofs/marginal-k-geometric.md §5. A p-move preserves
-  // both tiers; any other move invalidates both.
-  if (data->marginalK && moveType != 30 && moveType != 35) {
+  // dev/red-team/proofs/marginal-k-geometric.md §5.
+  const bool dropCharLL = data->marginalK && !keeps_char_ll(moveType, charIdx);
+  const bool charLLSaved = dropCharLL && state->charLLCacheReady;
+  if (dropCharLL) {
+    if (charLLSaved) {
+      state->charLLCache.swap(state->charLLCacheSaved);
+      state->charLLNCand.swap(state->charLLNCandSaved);
+    }
     state->charLLCacheReady = false;
     state->invalidate_per_kp_cl_all();
   }
@@ -6648,20 +6672,20 @@ static bool do_move_impl(McmcData* data, McmcState* state,
     }
   }
 
-  // Marginal-k: on rejection of a non-30 move, the cache contents are
-  // stale (they were filled against the proposed parent/child/edgeLen).
-  // Invalidate so the next marginal eval rebuilds against the rolled-
-  // back state. For case 30 (p-only) the tree is unchanged, so any refill at
-  // the proposed p stored raw LLs, which do not depend on p, and leaves the
-  // cache valid; a reader whose support at the current p runs past the stored
-  // candidates refills (marginal_support_at_p returns -1).
+  // Marginal-k: the cache was filled at the rejected proposal, so put back the
+  // one the current state came with. A move that keeps the raw LLs has nothing
+  // to undo: a refill at its proposal stored the same LLs, and a reader whose
+  // support at the current p runs past the stored candidates refills
+  // (marginal_support_at_p returns -1).
   //
-  // FU-3 Tier 2 mirrors charLLCacheReady on rejection: any subtree CLs
-  // written during partial-CL evaluation (FU-3b future work) are
-  // invalidated together with the per-(char, k') cache, since both were
-  // computed against the proposed (parent, child, edgeLen).
-  if (data->marginalK && moveType != 30 && moveType != 35) {
-    state->charLLCacheReady = false;
+  // FU-3 Tier 2: any subtree CLs written during partial-CL evaluation (FU-3b
+  // future work) were computed against the proposed (parent, child, edgeLen).
+  if (dropCharLL) {
+    if (charLLSaved) {
+      state->charLLCache.swap(state->charLLCacheSaved);
+      state->charLLNCand.swap(state->charLLNCandSaved);
+    }
+    state->charLLCacheReady = charLLSaved;
     state->invalidate_per_kp_cl_all();
   }
 
