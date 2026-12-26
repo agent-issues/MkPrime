@@ -25,8 +25,9 @@ inline void lognormal_rates(double sd, int nCat, const double* z, double* out) {
     total += out[i];
   }
   // From an sd of about 37, every term nears underflow: scale by the largest.
-  if (total < std::numeric_limits<double>::min() /
-        std::numeric_limits<double>::epsilon()) {
+  // Negated because `total` is NaN once sd * z overflows.
+  if (!(total >= std::numeric_limits<double>::min() /
+          std::numeric_limits<double>::epsilon())) {
     double zMax = z[0];
     for (int i = 1; i < nCat; ++i) {
       if (z[i] > zMax) zMax = z[i];

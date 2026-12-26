@@ -95,7 +95,7 @@ test_that("lognormal ACRV rates do not underflow at large sd", {
   for (nCat in c(1, 4, 5, 6)) {
     z <- qnorm((seq_len(nCat) - 0.5) / nCat)
     top <- c(rep(0, nCat - 1), nCat)
-    for (sd in c(100, 1e4, 1e200)) {
+    for (sd in c(100, 1e4, 1e200, 1.7e308)) {
       expect_equal(header_lognormal_rates(sd, z), top, tolerance = 1e-12)
     }
     # The direct sum of exponentials falls from normal to zero over this range

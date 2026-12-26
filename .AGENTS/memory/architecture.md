@@ -75,7 +75,7 @@ evaluators; ordinary characters never trigger it.
 Header API v4 tightens `Pruner` without new signatures: `reject()` replays its
 journal over the CLs saved before a reallocation, tip partials survive one, and
 `set_tree()` / `set_edge_length()` throw on detached cycles and on negative or
-NaN edge lengths.
+NaN edge lengths. `lognormal_rates()` no longer underflows at large sd.
 
 ## Shared file convention
 
