@@ -15,6 +15,9 @@
 #' @param treeLengthShape,treeLengthRate Shape and rate for the Gamma prior
 #'   on tree length. Defaults: shape = 2, rate = `treeLengthShape / expSteps`,
 #'   so that the prior mean tree length is `expSteps`.
+#'   Supplying both `treeLengthRate` and `expSteps` is an error unless the
+#'   prior mean, `treeLengthShape / treeLengthRate`, is within 1% of
+#'   `expSteps`.
 #' @param expSteps Expected number of state changes per character: the prior
 #'   mean tree length, in the per-character units of branch length. Default
 #'   `NULL` computes it from the data as the parsimony score of the
@@ -257,8 +260,10 @@ MkPrimeModel <- function(
   }
 
   .CheckTreeLengthPrior(treeLengthShape, treeLengthRate, expSteps)
-  if (is.null(treeLengthRate) && !is.null(expSteps)) {
-    treeLengthRate <- treeLengthShape / expSteps
+  if (is.null(treeLengthRate)) {
+    if (!is.null(expSteps)) treeLengthRate <- treeLengthShape / expSteps
+  } else if (!is.null(expSteps)) {
+    .CheckTreeLengthAgreement(treeLengthShape, treeLengthRate, expSteps)
   }
 
   model <- structure(
@@ -468,6 +473,24 @@ MkPrimeModel <- function(
          {.val {value}}."
       )
     }
+  }
+  # Return:
+  invisible(NULL)
+}
+
+
+# Not checked at finalisation: a finalised model with a user-set rate carries
+# an expSteps derived from the data, which need not agree with it.
+.CheckTreeLengthAgreement <- function(shape, rate, expSteps) {
+  priorMean <- shape / rate
+  if (abs(priorMean - expSteps) > 0.01 * expSteps) {
+    cli::cli_abort(c(
+      "{.arg treeLengthRate} and {.arg expSteps} disagree.",
+      x = "{.code treeLengthRate = {rate}} gives a prior mean tree length of
+           {signif(priorMean, 3)}; {.code expSteps = {expSteps}} gives
+           {expSteps}.",
+      i = "Supply only one of them."
+    ))
   }
   # Return:
   invisible(NULL)
@@ -1217,6 +1240,7 @@ print.MkPrimeModel <- function(x, ...) {
     "ACRV categories: {x$nCat}",
     "Relabelling correction: {x$relabel}",
     paste0("Tree length prior: ", tlPriorStr),
+    if (!is.null(x$expSteps)) paste0("expSteps: ", signif(x$expSteps, 4)),
     "rate_loss prior: LogNormal({x$rateLossMeanlog}, {x$rateLossSdlog})",
     "rate_log_sd prior: Gamma({x$rateLogSdShape}, {x$rateLogSdRate})",
     paste0("k' prior: ", k_prior_str, "; k' <= {x$kprimeTruncK %||% 200}"),

@@ -352,3 +352,22 @@ test_that("beta_geometric places its prior on k' - 2 (#48)", {
   expect_equal(MkPrime:::LogPrior(state, model, mkd),
                shared + log(w[5 - 1] / sum(w)), tolerance = 1e-12)
 })
+
+test_that("Contradictory treeLengthRate and expSteps are refused (#642)", {
+  expect_error(
+    MkPrimeModel(treeLengthShape = 2, treeLengthRate = 100, expSteps = 5),
+    "treeLengthRate.*0\\.02.*expSteps.*5"
+  )
+  expect_error(MkPrimeModel(treeLengthRate = 2 / 5.1, expSteps = 5),
+               "disagree")
+})
+
+test_that("Agreeing treeLengthRate and expSteps are accepted and shown", {
+  model <- MkPrimeModel(treeLengthShape = 2, treeLengthRate = 0.667,
+                        expSteps = 3)
+  expect_identical(model$treeLengthRate, 0.667)
+  shown <- capture.output(print(model), type = "message")
+  expect_match(paste(shown, collapse = " "), "expSteps: 3", fixed = TRUE)
+  unset <- capture.output(print(MkPrimeModel()), type = "message")
+  expect_no_match(unset, "expSteps: ", fixed = TRUE)
+})

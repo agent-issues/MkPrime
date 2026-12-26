@@ -8,12 +8,17 @@
 #'   regardless of convergence.
 #' @param thin Thinning interval (save every `thin`-th iteration).
 #'   Default `"auto"`: initially set to the number of active move types
-#'   (one "full cycle" per stored sample), then adapted at the first
-#'   convergence check to `max(nMoves, round(maxACT * log(2)))` based on
-#'   the observed autocorrelation time of the worst-mixing scalar
-#'   parameter. This targets ~50\% correlation between consecutive
-#'   stored samples. Pass a positive integer to fix the thinning interval
-#'   and disable adaptation.
+#'   (one "full cycle" per stored sample), then adapted once, at the first
+#'   convergence check with at least 50 samples, to
+#'   `max(nMoves, round(maxACT * log(2)))`, at most `50 * nMoves`, where
+#'   `maxACT` is the integrated autocorrelation time of the worst-mixing
+#'   scalar parameter.
+#'   Were `maxACT` exact, consecutive stored samples of that parameter would
+#'   have a correlation of about 0.25 (for an AR(1) trace, unless a bound
+#'   applies); short windows underestimate it, so the correlation is often
+#'   higher, especially in slowly mixing chains.
+#'   Pass a positive integer to fix the thinning interval and disable
+#'   adaptation.
 #' @param treeThin Thinning interval for tree samples (iterations).
 #'   Default `NULL`, which stores a tree for every scalar sample
 #'   (equivalent to `treeThin = thin`). Pass a positive integer that is

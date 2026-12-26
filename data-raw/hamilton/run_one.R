@@ -851,7 +851,8 @@ if (arm == "mk") {
       pd, start_tree,
       knownStates = kObs_for_mk,
       model = .PinnedModel(treeLengthShape = 20,
-                           treeLengthRate  = 20 / 0.7),
+                           treeLengthRate  = 20 / 0.7,
+                           expSteps        = 0.7),
       mcmc  = make_mcmc("mk_tlshrink", thin_iters = 500L)
     )
   }, "mk_tlshrink")
