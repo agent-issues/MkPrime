@@ -36,7 +36,7 @@ Tarball <- function(study, sha, test = "test_that('a', expect_true(TRUE))",
   writeLines(c("Package: MkPrime", "Version: 0.0.0.9000", "Title: Stand-in",
                "Description: Stand-in.", "License: GPL-3",
                "Author: A", "Maintainer: A <a@example.com>",
-               paste("RemoteSha:", sha)),
+               if (!is.null(sha)) paste("RemoteSha:", sha)),
              file.path(pkg, "DESCRIPTION"))
   writeLines("exportPattern('^[A-Z]')", file.path(pkg, "NAMESPACE"))
   writeLines(code, file.path(pkg, "R", "a.R"))
@@ -81,6 +81,12 @@ rc <- Run("install_mkp.sh", study)
 ok("a failed install over an older build exits non-zero", rc$status != 0L)
 ok("and does not report the old build as loaded",
    !any(grepl("loaded OK", rc$out, fixed = TRUE)))
+
+study <- Study("unstamped")
+Tarball(study, NULL)
+rc <- Run("install_mkp.sh", study)
+ok("a tarball without RemoteSha installs, with a warning",
+   rc$status == 0L && any(grepl("no RemoteSha", rc$out, fixed = TRUE)))
 
 ## ---- mkp_check.slurm --------------------------------------------------------
 Check <- function(name, ...) {

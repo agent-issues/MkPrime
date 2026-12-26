@@ -80,6 +80,8 @@ Result <- function(dataset, trace) {
 ## by the two units that count as too early.
 Result("transient", c(rnorm(35, -1100), rnorm(1965, -1000)))
 Result("stationary", rnorm(2000, -1000, 7))
+## Four units low for most of the run: within the scatter of a short window.
+Result("shallow", c(rnorm(1400, -1004, 7), rnorm(600, -1000, 7)))
 rc <- Rscript(c("inst/hamilton/m131-analyse-warmup.R", warmup))
 ok("warmup analysis runs", rc$status == 0L)
 ana <- readRDS(file.path(warmup, "m131_analysis.rds"))
@@ -87,6 +89,9 @@ for (tab in ana[c("grid", "adaptive")]) {
   early <- tab$dataset == "transient" & tab$iter_detected <= 25 * 500
   ok("detection during a short transient is too early",
      any(early) && all(tab$classification[early] == "too_early"))
+  shallow <- tab$dataset == "shallow" & tab$iter_detected <= 700 * 500
+  ok("detection before a long shallow deficit is too early",
+     any(shallow) && all(tab$classification[shallow] == "too_early"))
   ok("a stationary noisy trace is on time",
      all(tab$classification[tab$dataset == "stationary"] == "on_time"))
 }
