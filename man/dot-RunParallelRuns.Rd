@@ -22,7 +22,9 @@
 )
 }
 \value{
-Named list: \code{runs}, \code{logFilePaths}, \code{stopReason}, \code{actualIter}.
+Named list: \code{runs} that returned and their \code{logFilePaths},
+\code{launchStates} (the last state held for every run), \code{stopReason},
+\code{actualIter}, \code{drops} and \code{launchTimes}.
 }
 \description{
 Called by \code{\link[=RunMkPrime]{RunMkPrime()}} when \code{mcmc$nCore > 1} and \code{nRuns > 1}.
@@ -30,5 +32,14 @@ Spawns \code{nRuns} non-blocking background R processes each calling
 \code{\link[=.RunMkPrimeSingleRun]{.RunMkPrimeSingleRun()}}, then polls for convergence / time limits /
 user cancel. When a stopping criterion fires, writes per-run cancel files
 so workers exit cleanly.
+}
+\details{
+A worker sees one run, so it cannot judge \code{maxRhat} and never stops itself
+under it. Where runs then outnumber cores, they take turns: a run that has
+sampled for its turn is stopped by its cancel file, as a cancelled job is,
+and joins the queue, to be launched again from the state it returned.
+
+A run whose worker dies takes no further part: convergence is judged on the
+runs that remain.
 }
 \keyword{internal}

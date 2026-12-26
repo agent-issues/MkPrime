@@ -174,7 +174,7 @@ in the returned \code{MkPosterior} object regardless.}
 
 \item{logFile}{Path to write a tab-separated scalar parameter log
 (Tracer-compatible). \code{NULL} (default) keeps all samples in memory only.
-If the path has no file extension, \code{.log} is appended automatically.
+\code{.log} is appended unless the path already ends in it.
 When set, samples are flushed to disk in batches of \code{bufferSize}, so the
 file can be opened in Tracer during the run.
 For multiple runs (\code{nRuns > 1}), separate files are created automatically
@@ -330,10 +330,9 @@ processes via \code{\link[callr:r_bg]{callr::r_bg()}} and the parent process pol
 convergence. If \code{nRuns == 1}, \code{nCore} is ignored (within-run
 parallelism is a separate facility). When \code{nRuns > nCore}, runs are
 dispatched from a rolling pool of \code{nCore} workers: as each finishes,
-the next pending run launches in its place. Cross-run convergence
-(\code{maxRhat}) cannot trigger early in this regime — it activates only
-once every run has produced samples — so prefer \code{nRuns <= nCore}
-when convergence-based early stopping matters.
+the next pending run launches in its place. With \code{maxRhat}, which
+compares every run, runs take turns on the cores instead; this converges
+later than \code{nRuns <= nCore} would.
 
 \strong{Parallel runs are fully resumable.} Each callr worker writes its
 own per-run \code{.ckp} file every \code{checkEvery} iterations (paths derived

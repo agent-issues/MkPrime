@@ -70,7 +70,10 @@
 #'   that run did, and is `"cancelled"` for a parallel run stopped by the
 #'   job's own decision. A run stops with `"too_short"`, and a warning, when
 #'   a tuning round cannot end before `nIter`, and with `"single_topology"`
-#'   when stuck on one topology (see [MkPrimeMCMC()]). `$acceptance`, and with
+#'   when stuck on one topology (see [MkPrimeMCMC()]); a parallel job stops
+#'   with `"too_few_runs"` when so many workers have failed that `maxRhat`
+#'   cannot be judged and nothing else would end it. `$dropped_runs` lists the
+#'   runs missing from the result, and why. `$acceptance`, and with
 #'   `nChains > 1` `$chain_acceptance`, give each move's acceptance rate over
 #'   the Sample phase alone.
 #'
@@ -102,6 +105,15 @@
 #' options(mc.cores = 4L)
 #' result <- RunMkPrime(data, tree, nRuns = 4L)
 #' ```
+#'
+#' With `maxRhat` and more runs than cores, runs take turns: one that has
+#' sampled for its turn (at least five `pollInterval`s) returns to the queue,
+#' so that every run can be compared.
+#'
+#' If a worker fails, its run is dropped with a warning, and convergence is
+#' judged on the runs that remain. `maxRhat` needs two: with fewer, the job
+#' carries on to `nIter` or `maxTime`, or stops if it has neither. A resume
+#' launches dropped runs again.
 #'
 #' ## HPC usage
 #'
@@ -411,11 +423,12 @@ RunMkPrime <- function(data, tree = NULL,
     return(invisible(NULL))
   }
 
-  runs        <- execResult$runs
-  stopReason  <- execResult$stopReason
-  actualIter  <- execResult$actualIter
-  drops       <- execResult$drops %||% .EmptyDrops()
-  launchTimes <- execResult$launchTimes
+  runs         <- execResult$runs
+  logFilePaths <- execResult$logFilePaths
+  stopReason   <- execResult$stopReason
+  actualIter   <- execResult$actualIter
+  drops        <- execResult$drops %||% .EmptyDrops()
+  launchTimes  <- execResult$launchTimes
 
   # --- Build result ---
   result <- .BuildResult(runs, model, mkd, mcmc, paramNames, logFilePaths,
@@ -494,8 +507,9 @@ RunMkPrime <- function(data, tree = NULL,
 #' Ctrl-C interrupts are caught and partial results are preserved in
 #' the temp log files for later retrieval via [MkPrimeRecover()].
 #'
-#' @return On success, a list with `runs`, `stopReason`, `actualIter`.
-#'   On interrupt, the string `"interrupted"` (after storing recovery
+#' @return On success, a list with `runs`, `logFilePaths`, `stopReason`,
+#'   `actualIter`, `drops` and `launchTimes`; a parallel job's `logFilePaths`
+#'   are those of the runs it returns. On interrupt, the string `"interrupted"` (after storing recovery
 #'   metadata in `.mkp_env`).
 #' @keywords internal
 .RunWithRecovery <- function(mkd, model, mcmc, runs, moves, tipLabels,
@@ -538,7 +552,6 @@ RunMkPrime <- function(data, tree = NULL,
                                         tipLabels, paramNames, nEdge,
                                         brColStart, treeFilePaths,
                                         TRUE, logFilePaths, convWindowSize)
-      launchRuns   <- runs
       runs         <- parResult$runs
       logFilePaths <- parResult$logFilePaths
       stopReason   <- parResult$stopReason
@@ -550,10 +563,11 @@ RunMkPrime <- function(data, tree = NULL,
       # post-completion dump needed).  The master takes each returned run's
       # final state, and a dropped run's own last per-run checkpoint.
       if (!is.null(mcmc$checkpointFile)) {
-        launchRuns <- .RecoverDroppedRuns(launchRuns, runs,
+        launchRuns <- .RecoverDroppedRuns(parResult$launchStates, runs,
                                           mcmc$checkpointFile, launchTimes)
-        .SaveCheckpoint(.WithDroppedRuns(runs, launchRuns), mcmc, actualIter,
-                        paramNames, mcmc$checkpointFile, model = model)
+        .SaveCheckpoint(.WithDroppedRuns(runs, launchRuns, drops), mcmc,
+                        actualIter, paramNames, mcmc$checkpointFile,
+                        model = model)
       }
     } else if (nRuns >= 2L && !is.null(mcmc$maxRhat)) {
       # M-146: cross-run R-hat convergence orchestrator
@@ -619,11 +633,12 @@ RunMkPrime <- function(data, tree = NULL,
       runs <- runs[seq_len(lastRun)]
     }
 
-    list(runs        = runs,
-         stopReason  = stopReason,
-         actualIter  = actualIter,
-         drops       = if (exists("drops")) drops else .EmptyDrops(),
-         launchTimes = if (exists("launchTimes")) launchTimes else NULL)
+    list(runs         = runs,
+         logFilePaths = logFilePaths,
+         stopReason   = stopReason,
+         actualIter   = actualIter,
+         drops        = if (exists("drops")) drops else .EmptyDrops(),
+         launchTimes  = if (exists("launchTimes")) launchTimes else NULL)
   },
   interrupt = function(cond) {
     isParallel <- isTRUE(mcmc$nCore > 1L) && isTRUE(mcmc$nRuns > 1L)
@@ -1345,6 +1360,7 @@ RunMkPrime <- function(data, tree = NULL,
     r$convStreak <- 0L
   }
   r$stop_reason <- NULL
+  r$dropped <- NULL
   r$chainStates <- vector("list", nChains)
   for (ch in seq_len(nChains)) {
     ch_r <- r$chains[[ch]]
@@ -2826,7 +2842,17 @@ RunMkPrime <- function(data, tree = NULL,
 #' user cancel. When a stopping criterion fires, writes per-run cancel files
 #' so workers exit cleanly.
 #'
-#' @return Named list: `runs`, `logFilePaths`, `stopReason`, `actualIter`.
+#' A worker sees one run, so it cannot judge `maxRhat` and never stops itself
+#' under it. Where runs then outnumber cores, they take turns: a run that has
+#' sampled for its turn is stopped by its cancel file, as a cancelled job is,
+#' and joins the queue, to be launched again from the state it returned.
+#'
+#' A run whose worker dies takes no further part: convergence is judged on the
+#' runs that remain.
+#'
+#' @return Named list: `runs` that returned and their `logFilePaths`,
+#'   `launchStates` (the last state held for every run), `stopReason`,
+#'   `actualIter`, `drops` and `launchTimes`.
 #' @keywords internal
 .RunParallelRuns <- function(mkd, model, mcmc, runs, moves, tipLabels,
                               paramNames, nEdge, brColStart, treeFilePaths,
@@ -2873,25 +2899,33 @@ RunMkPrime <- function(data, tree = NULL,
   # disables checkpointing.
   perRunCkpPaths <- .CkpFilePaths(mcmc$checkpointFile, nRuns)
 
-  # Generate L'Ecuyer-CMRG RNG streams in the parent for reproducibility.
   streams <- .GenerateRNGStreams(nRuns)
 
-  # Pool-based dispatch: keep at most poolSize workers active concurrently.
-  # When a worker finishes, the next pending run is launched in its place.
-  # Cross-run convergence (e.g. R-hat) cannot trigger until every run has
-  # produced samples, so when nRuns > nCore the convergence-based early
-  # stop is deferred until the pool has drained the queue.
+  # Pool-based dispatch: at most poolSize workers are active concurrently, and
+  # a run in the queue is launched as soon as a core is free.
   poolSize    <- min(mcmc$nCore, nRuns)
+  takeTurns   <- nRuns > poolSize && !is.null(mcmc$maxRhat)
   procs       <- vector("list", nRuns)
-  launched    <- logical(nRuns)
+  queued      <- rep(TRUE, nRuns)
+  # Returned for good, or lost.
   finished    <- logical(nRuns)
+  # `runs[[run]]` is what the run's latest worker returned.
+  returned    <- logical(nRuns)
+  # Its worker died: the run plays no further part.
+  lost        <- logical(nRuns)
+  # Asked to yield its core.
+  preempted   <- logical(nRuns)
+  drops       <- .EmptyDrops()
   launchTimes <- rep(NA_real_, nRuns)
   # A worker's log gains nothing until it enters Sample, when
   # .LogMoveWeights() appends the frozen weights; its growth past its size at
   # launch dates the sample phase, which the ETA is projected from.
   launchSizes  <- rep(NA_real_, nRuns)
+  # A run's time in the queue is left out of the span between these.
   sampleStarts <- rep(NA_real_, nRuns)
   sampleEnds   <- rep(NA_real_, nRuns)
+  # When the run began sampling in its current turn.
+  turnStarts   <- rep(NA_real_, nRuns)
 
   # Kill any still-alive workers if we exit via error or interrupt.
   on.exit({
@@ -2939,7 +2973,7 @@ RunMkPrime <- function(data, tree = NULL,
         ckpPath        = if (is.null(perRunCkpPaths)) NULL else perRunCkpPaths[run],
         treePath       = if (is.null(treeFilePaths))  NULL else treeFilePaths[run],
         convWindowSize = convWindowSize,
-        seed           = streams[[run]],
+        seed           = .LaunchSeed(streams[[run]], runs[[run]]$n_launches),
         verbosity      = MkPrimeVerbosity(),
         startIter      = startIters[run],
         # The orchestrator stops on the pooled logs, so each worker need
@@ -2952,16 +2986,51 @@ RunMkPrime <- function(data, tree = NULL,
     )
   }
 
-  # Launch initial pool.
-  for (run in seq_len(poolSize)) {
-    launchSizes[run]   <- file.size(logFilePaths[run])
+  Launch <- function(run) {
+    now <- proc.time()[["elapsed"]]
+    sampled <- sampleEnds[run] - sampleStarts[run]
+    launchSizes[run] <<- file.size(logFilePaths[run])
     if (identical(runs[[run]]$phase, "Sample")) {
-      sampleStarts[run] <- proc.time()[["elapsed"]]
+      sampleStarts[run] <<- now - if (is.na(sampled)) 0 else sampled
+      turnStarts[run] <<- now
     }
-    procs[[run]]       <- launchOne(run)
-    launched[run]      <- TRUE
-    launchTimes[run]   <- as.numeric(Sys.time())
+    sampleEnds[run] <<- NA_real_
+    # A checkpoint that predates the count may have been launched once.
+    runs[[run]]$n_launches <<- 1L +
+      (runs[[run]]$n_launches %||% as.integer(!is.null(runs[[run]]$actual_iter)))
+    unlink(cancelFiles[run])
+    procs[[run]] <<- launchOne(run)
+    queued[run] <<- FALSE
+    returned[run] <<- FALSE
+    launchTimes[run] <<- as.numeric(Sys.time())
   }
+  Drop <- function(run, reason, message = "", wait = 0) {
+    drops <<- rbind(drops, data.frame(
+      run = run, reason = reason, message = message, wait_s = wait,
+      stringsAsFactors = FALSE
+    ))
+  }
+  # Read what a worker that has exited returned.
+  Collect <- function(run, wait = 0) {
+    errMsg <- ""
+    res <- tryCatch(procs[[run]]$get_result(), error = function(e) {
+      errMsg <<- conditionMessage(e)
+      NULL
+    })
+    if (is.null(res)) {
+      cli::cli_warn(c(
+        "Run {run} produced no result (worker error).",
+        "x" = "{errMsg}"
+      ))
+      Drop(run, "errored", errMsg, wait)
+      lost[run] <<- TRUE
+    } else {
+      runs[[run]] <<- res
+      returned[run] <<- TRUE
+    }
+  }
+
+  for (run in seq_len(poolSize)) Launch(run)
 
   # Polling loop: sleep -> check stopping criteria -> signal workers if needed.
   startTime    <- proc.time()["elapsed"]
@@ -2975,6 +3044,7 @@ RunMkPrime <- function(data, tree = NULL,
   freshIters   <- max(1L, mcmc$checkEvery %||% 1000L)
   stopReason   <- "max_iter"
   cancelSeen   <- NULL
+  warnedTooFew <- FALSE
   # Set when no parent-side criterion fired: the job's reason is then theirs.
   workersStopped <- FALSE
   actualIter   <- if (is.finite(mcmc$nIter)) mcmc$nIter else mcmc$warmup
@@ -3009,36 +3079,73 @@ RunMkPrime <- function(data, tree = NULL,
       break
     }
 
-    # Reap finished workers; launch replacements from the pending queue.
-    for (run in seq_len(nRuns)) {
-      if (launched[run] && !finished[run] && !procs[[run]]$is_alive()) {
+    # Reap finished workers; launch replacements from the queue.
+    for (run in which(!queued & !finished)) {
+      if (procs[[run]]$is_alive()) next
+      Collect(run)
+      sampleEnds[run] <- proc.time()[["elapsed"]]
+      # One that reached a limit of its own as its turn ended is finished.
+      if (preempted[run] && returned[run] &&
+          identical(runs[[run]]$stop_reason, "cancelled")) {
+        queued[run] <- TRUE
+        runs[[run]]$cancelSeen <- NULL
+        startIters[run] <- runs[[run]]$actual_iter + 1L
+      } else {
         finished[run] <- TRUE
       }
-    }
-    while (sum(launched & !finished) < poolSize && any(!launched)) {
-      nextRun                <- which(!launched)[1L]
-      launchSizes[nextRun]   <- file.size(logFilePaths[nextRun])
-      if (identical(runs[[nextRun]]$phase, "Sample")) {
-        sampleStarts[nextRun] <- proc.time()[["elapsed"]]
+      preempted[run] <- FALSE
+      if (lost[run]) {
+        # The verdicts so far, and the iterations they counted, included it.
+        convStreak <- 0L
+        checkedIters <- 0
       }
-      procs[[nextRun]]       <- launchOne(nextRun)
-      launched[nextRun]      <- TRUE
-      launchTimes[nextRun]   <- as.numeric(Sys.time())
+    }
+    while (sum(!queued & !finished) < poolSize && any(queued)) {
+      # The run that has sampled for least time goes next.
+      sampled <- (sampleEnds - sampleStarts)[queued]
+      sampled[is.na(sampled)] <- 0
+      Launch(which(queued)[which.min(sampled)])
     }
     now <- proc.time()[["elapsed"]]
-    sampleStarts[launched & is.na(sampleStarts) &
-                   file.size(logFilePaths) > launchSizes] <- now
-    sampleEnds[finished & is.na(sampleEnds)] <- now
+    running <- !queued & !finished
+    begun <- running & is.na(turnStarts) & file.size(logFilePaths) > launchSizes
+    sampleStarts[begun] <- now
+    turnStarts[begun] <- now
+
+    live <- !lost
+    if (!is.null(mcmc$maxRhat) && sum(live) < 2L && any(running) &&
+        !warnedTooFew) {
+      # The last run carries on only if a limit will end it.
+      warnedTooFew <- TRUE
+      unbounded <- !is.finite(mcmc$nIter) && !is.finite(mcmc$maxTime %||% Inf)
+      cli::cli_warn(c(
+        "{.arg maxRhat} can no longer be assessed: {sum(live)} of {nRuns} \\
+         runs survive{?s/}.",
+        "i" = if (unbounded) {
+          "Stopping, as neither {.arg nIter} nor {.arg maxTime} would end \\
+           the job."
+        } else {
+          "The job will stop only at {.arg nIter}, {.arg maxTime} or a \\
+           cancel file."
+        }
+      ))
+      if (unbounded) {
+        for (cf in cancelFiles) file.create(cf)
+        stopReason <- "too_few_runs"
+        break
+      }
+    }
 
     # Convergence (reads log files from disk; returns NULL until every
-    # logFilePaths entry has >=10 samples, so this is gated on the pool
-    # having drained the queue when nRuns > nCore).
-    diagCheck <- .CheckConvergenceFromLogs(logFilePaths, paramNames, mcmc)
+    # live run has >=10 samples, so this is gated on each having had a core).
+    diagCheck <- if (any(live)) {
+      .CheckConvergenceFromLogs(logFilePaths[live], paramNames, mcmc)
+    }
     if (!is.null(diagCheck)) {
       elStr  <- .FormatElapsed(elapsed)
       essStr <- round(diagCheck$minEss)
       etaCrit <- .EtaCriterion(diagCheck, mcmc)
-      verdicts <- .ReadVerdictFiles(verdictFiles)
+      verdicts <- .ReadVerdictFiles(verdictFiles[live])
       treeMet <- .TreeVerdictsMet(verdicts)
       # The scalars cannot say when the runs' tree ESS will be met.
       etaStr <- if (all(treeMet)) {
@@ -3054,7 +3161,7 @@ RunMkPrime <- function(data, tree = NULL,
                    paste0(" / ", mcmc$maxRhat))
         else "",
         if (!is.null(verdictFiles))
-          paste0(" | minTreeEss met: ", sum(treeMet), " / ", nRuns)
+          paste0(" | minTreeEss met: ", sum(treeMet), " / ", sum(live))
         else "",
         if (!is.null(etaStr)) paste0(" | ETA: ", etaStr) else ""
       )
@@ -3091,23 +3198,47 @@ RunMkPrime <- function(data, tree = NULL,
       loggedIters <- .LogIterations(diagCheck$perRunSamples)
       fresh <- loggedIters - checkedIters >= freshIters
       if (fresh) checkedIters <- loggedIters
-      # With minTreeEss alone the logs judge nothing; runs that agree on one
-      # topology never stop themselves, so the parent must stop them.
-      scalarsMet <- diagCheck$converged || .TreeVerdictsAgree(verdicts) &&
+      # With minTreeEss alone the logs judge nothing; runs stuck on one
+      # topology never stop themselves, so the parent must stop them, whether
+      # they agree or only one is left.
+      stuckAlone <- length(verdicts) == 1L && isTRUE(verdicts[[1]]$stuck)
+      scalarsMet <- diagCheck$converged ||
+        (.TreeVerdictsAgree(verdicts) || stuckAlone) &&
         is.null(mcmc$minEss) && is.null(mcmc$maxRhat)
       convVerdict <- .ConvergenceStreak(
-        convStreak, scalarsMet && all(treeMet), fresh
+        convStreak, scalarsMet && (all(treeMet) || stuckAlone), fresh
       )
       convStreak  <- convVerdict[["streak"]]
       if (convVerdict[["stop"]]) {
         for (cf in cancelFiles) file.create(cf)
-        stopReason <- "converged"
+        stopReason <- if (stuckAlone) "single_topology" else "converged"
+        if (stuckAlone) {
+          cli::cli_warn(c(
+            "{.arg minTreeEss} cannot be met: the only run to survive has \\
+             sampled a single topology.",
+            "i" = "One run cannot tell a stuck chain from a posterior \\
+                   concentrated on one topology."
+          ))
+        }
         break
       }
     }
 
-    # Every run launched and every launched run finished?
-    if (all(launched) && all(finished)) {
+    # End the longest turns that are due, one for each run in the queue.
+    if (takeTurns && any(queued)) {
+      due <- which(running & !preempted & .TurnOver(
+        now, turnStarts, sampleStarts, pollInterval
+      ))
+      due <- due[vapply(logFilePaths[due], .CountLogRows, 0L) >= 10L]
+      due <- due[order(turnStarts[due])]
+      nYield <- max(0L, min(length(due), sum(queued) - sum(preempted)))
+      for (run in due[seq_len(nYield)]) {
+        preempted[run] <- TRUE
+        file.create(cancelFiles[run])
+      }
+    }
+
+    if (all(finished)) {
       workersStopped <- TRUE
       break
     }
@@ -3120,23 +3251,12 @@ RunMkPrime <- function(data, tree = NULL,
   )
   .ProgressDone()
 
-  # Collect results. Shrink the result list to only runs that produced
-  # output: an early break via cancel/maxTime when nRuns > nCore can leave
-  # `procs[[i]]` NULL for unlaunched runs, and `.BuildResult` cannot cope
+  # Collect results, keeping only runs that produced output: a run may never
+  # have been launched when the job stops early, and `.BuildResult` cannot cope
   # with the bare initial state from `.InitRun` (no `flush_idx`, `saved_idx`,
   # etc.) -- PAR-001. Workers that ignore the cancel file at a long batch
   # boundary are hard-killed after a cancelGrace-second grace period -- PAR-003.
-  #
-  # PAR-008: track drop reasons so callers can surface diagnostics.
-  # columns: run (int), reason (chr "unlaunched"/"killed"/"errored"),
-  #          message (chr), wait_s (dbl)
-  drops <- data.frame(
-    run     = integer(0L),
-    reason  = character(0L),
-    message = character(0L),
-    wait_s  = numeric(0L),
-    stringsAsFactors = FALSE
-  )
+  # `drops` records why each other run is missing -- PAR-008.
 
   # PAR-012: configurable cancel-grace timeout (seconds -> ms).
   # Inf is stored as .Machine$integer.max ms ("wait forever") because
@@ -3145,24 +3265,14 @@ RunMkPrime <- function(data, tree = NULL,
   graceMs  <- if (is.infinite(graceSec)) .Machine$integer.max else
                 as.integer(graceSec) * 1000L
 
-  completedRuns    <- vector("list", 0L)
-  keptLogFilePaths <- character(0L)
-  nUnlaunched      <- 0L
-  for (run in seq_len(nRuns)) {
-    if (is.null(procs[[run]])) {                     # never launched
-      nUnlaunched <- nUnlaunched + 1L
-      drops <- rbind(drops, data.frame(
-        run     = run,
-        reason  = "unlaunched",
-        message = "",
-        wait_s  = 0,
-        stringsAsFactors = FALSE
-      ))
+  for (run in which(!returned & !lost)) {
+    if (is.null(procs[[run]])) {
+      Drop(run, "unlaunched")
       next
     }
     t0 <- proc.time()["elapsed"]
     procs[[run]]$wait(timeout = graceMs)             # PAR-003 / PAR-012
-    waitSec <- proc.time()["elapsed"] - t0
+    waitSec <- proc.time()[["elapsed"]] - t0[["elapsed"]]
     if (procs[[run]]$is_alive()) {
       try(procs[[run]]$kill(), silent = TRUE)
       cli::cli_warn(c(
@@ -3171,38 +3281,17 @@ RunMkPrime <- function(data, tree = NULL,
                ({graceSec}s). Increase {.arg cancelGrace} in \\
                {.fn MkPrimeMCMC} if batches are longer than the grace period."
       ))
-      drops <- rbind(drops, data.frame(
-        run     = run,
-        reason  = "killed",
-        message = paste0("alive after ", round(waitSec, 1), "s grace"),
-        wait_s  = waitSec,
-        stringsAsFactors = FALSE
-      ))
+      Drop(run, "killed", paste0("alive after ", round(waitSec, 1), "s grace"),
+           waitSec)
       next
     }
-    errMsg <- ""
-    res <- tryCatch(procs[[run]]$get_result(), error = function(e) {
-      errMsg <<- conditionMessage(e)
-      NULL
-    })
-    if (is.null(res)) {                              # worker crashed
-      cli::cli_warn(c(
-        "Run {run} produced no result (worker error).",
-        "x" = "{errMsg}"
-      ))
-      drops <- rbind(drops, data.frame(
-        run     = run,
-        reason  = "errored",
-        message = errMsg,
-        wait_s  = waitSec,
-        stringsAsFactors = FALSE
-      ))
-      next
-    }
-    completedRuns    <- c(completedRuns,    list(res))
-    keptLogFilePaths <- c(keptLogFilePaths, logFilePaths[run])
+    Collect(run, waitSec)
   }
-  logFilePaths <- keptLogFilePaths
+  drops         <- drops[order(drops$run), ]
+  rownames(drops) <- NULL
+  completedRuns <- runs[returned]
+  logFilePaths  <- logFilePaths[returned]
+  nUnlaunched   <- sum(drops$reason == "unlaunched")
 
   # Summary warning for unlaunched runs (benign -- expected with early stop).
   if (nUnlaunched > 0L) {
@@ -3244,11 +3333,30 @@ RunMkPrime <- function(data, tree = NULL,
   list(
     runs         = completedRuns,
     logFilePaths = logFilePaths,
+    launchStates = runs,
     stopReason   = stopReason,
     actualIter   = actualIter,
     drops        = drops,
     launchTimes  = launchTimes
   )
+}
+
+
+# Which runs have had their turn on a core? A turn is five polls long, or half as
+# long again as the run had sampled before it, so that launches, each of which
+# copies the run's trees, become rarer as the job lengthens.
+.TurnOver <- function(now, turnStarts, sampleStarts, pollInterval) {
+  turn <- pmax(5 * pollInterval, (turnStarts - sampleStarts) / 2)
+  # Return:
+  !is.na(turnStarts) & now - turnStarts >= turn
+}
+
+
+# Samples a log holds, without parsing them.
+.CountLogRows <- function(logFile) {
+  lines <- readLines(logFile, warn = FALSE)
+  # Return:
+  sum(!grepl("^(#|\\s*$)", lines[-1L]))
 }
 
 
@@ -3258,6 +3366,9 @@ RunMkPrime <- function(data, tree = NULL,
 #' L'Ecuyer-CMRG generator. Each stream is a 7-element integer vector
 #' suitable for direct assignment to `.Random.seed` in a worker process.
 #' Pattern adapted from [parallel::clusterSetRNGStream()].
+#'
+#' The streams derive from the session's generator, which is advanced: a chain
+#' must not meet, on resuming, the numbers that drove it to its current state.
 #'
 #' @param n Positive integer. Number of streams to generate.
 #' @return A list of length `n`, each element a 7-element integer vector.
@@ -3271,6 +3382,7 @@ RunMkPrime <- function(data, tree = NULL,
     do.call(RNGkind, as.list(oldKind))
     if (!is.null(oldSeed)) {
       assign(".Random.seed", oldSeed, envir = globalenv())
+      runif(1L)
     } else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
       rm(".Random.seed", envir = globalenv())
     }
@@ -3286,6 +3398,16 @@ RunMkPrime <- function(data, tree = NULL,
     seed <- parallel::nextRNGStream(seed)
   }
   streams
+}
+
+
+# The seed for a run's `launch`th launch: a substream of its `stream`. A script
+# that sets the same seed whenever it is submitted generates the same streams,
+# which would otherwise drive every segment of a chain with the same numbers.
+.LaunchSeed <- function(stream, launch) {
+  for (i in seq_len(launch - 1L)) stream <- parallel::nextRNGSubStream(stream)
+  # Return:
+  stream
 }
 
 
@@ -3681,13 +3803,13 @@ RunMkPrime <- function(data, tree = NULL,
   # A run that stopped before its first batch is still the bare `.InitRun`
   # structure -- no `saved_idx`, `flush_idx` or `tree_samples` -- and every
   # consumer below dereferences those.  Four call sites can hand one over, so
-  # the test belongs here rather than in each of them (PAR-001).  Each hands
-  # `runs` over dense, so a position here is the run number `drops` uses.
+  # the test belongs here rather than in each of them (PAR-001).
+  runIdx <- .RunIndices(runs)
   usable <- vapply(runs, function(r) !is.null(r$saved_idx), logical(1L))
-  unsampled <- which(usable & vapply(runs, function(r) {
+  unsampled <- runIdx[usable & vapply(runs, function(r) {
     identical(r$saved_idx, 0L) &&
       !any(r$stop_reason %in% c("cancelled", "too_short"))
-  }, logical(1L)))
+  }, logical(1L))]
   if (length(unsampled) > 0L) {
     cli::cli_warn(c(
       "{cli::qty(length(unsampled))}Run{?s} {unsampled} stopped \
@@ -3698,7 +3820,7 @@ RunMkPrime <- function(data, tree = NULL,
   }
 
   if (!all(usable)) {
-    unstarted <- which(!usable)
+    unstarted <- runIdx[!usable]
     cli::cli_warn(c(
       "{cli::qty(length(unstarted))}Omitting run{?s} that never started \
        sampling: {unstarted}.",
@@ -4202,10 +4324,26 @@ RunMkPrime <- function(data, tree = NULL,
 
 # A parallel job returns only the runs that finished. Its master checkpoint
 # keeps the state each dropped run was launched from, so the job resumes
-# whole rather than without them.
-.WithDroppedRuns <- function(returned, launched) {
+# whole rather than without them, and why it was dropped, for a resume that
+# stops before launching it again.
+.WithDroppedRuns <- function(returned, launched, drops = .EmptyDrops()) {
   launched[.RunIndices(returned)] <- returned
+  for (i in seq_len(nrow(drops))) {
+    launched[[drops$run[i]]]$dropped <- drops[i, ]
+  }
   launched
+}
+
+
+# `drops`, with the record that `resumed`, the checkpoint's runs, hold of any
+# other run that is missing from `returned`.
+.CarryDrops <- function(drops, returned, resumed) {
+  absent <- setdiff(seq_along(resumed), c(.RunIndices(returned), drops$run))
+  drops <- do.call(rbind, c(list(drops), lapply(resumed[absent], `[[`, "dropped")))
+  drops <- drops[order(drops$run), ]
+  rownames(drops) <- NULL
+  # Return:
+  drops
 }
 
 
@@ -4866,6 +5004,8 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   shared$phase       <- checkpoint$phase
   shared$mcmc        <- mcmc
 
+  resumedRuns <- runs
+  drops       <- .EmptyDrops()
   tryCatch({
     if (isStreaming && isTRUE(mcmc$nCore > 1L) && nRuns > 1L) {
       # Parallel resume: mirror the RunMkPrime parallel branch.  Each worker
@@ -4877,18 +5017,19 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
                                         brColStart, treeFilePaths,
                                         TRUE, logFilePaths, convWindowSize,
                                         startIters = perRunStarts)
-      launchRuns   <- runs
       runs         <- parResult$runs
       logFilePaths <- parResult$logFilePaths
       stopReason   <- parResult$stopReason
       actualIter   <- parResult$actualIter
+      drops        <- parResult$drops
 
       if (!is.null(mcmc$checkpointFile)) {
-        launchRuns <- .RecoverDroppedRuns(launchRuns, runs,
+        launchRuns <- .RecoverDroppedRuns(parResult$launchStates, runs,
                                           mcmc$checkpointFile,
                                           parResult$launchTimes)
-        .SaveCheckpoint(.WithDroppedRuns(runs, launchRuns), mcmc, actualIter,
-                        paramNames, mcmc$checkpointFile, model = model)
+        .SaveCheckpoint(.WithDroppedRuns(runs, launchRuns, drops), mcmc,
+                        actualIter, paramNames, mcmc$checkpointFile,
+                        model = model)
       }
     } else if (isStreaming && nRuns >= 2L && !is.null(mcmc$maxRhat)) {
       # M-146: cross-run R-hat convergence orchestrator
@@ -4959,7 +5100,8 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
       }
     }
     result <- .BuildResult(runs, model, mkd, mcmc, paramNames, logFilePaths,
-                           actualIter, stopReason)
+                           actualIter, stopReason,
+                           drops = .CarryDrops(drops, runs, resumedRuns))
     if (ownLog) .LoadLogSamples(result, logFilePaths) else result
   },
   interrupt = function(cond) {

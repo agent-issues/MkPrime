@@ -18,4 +18,8 @@ L'Ecuyer-CMRG generator. Each stream is a 7-element integer vector
 suitable for direct assignment to \code{.Random.seed} in a worker process.
 Pattern adapted from \code{\link[parallel:clusterSetRNGStream]{parallel::clusterSetRNGStream()}}.
 }
+\details{
+The streams derive from the session's generator, which is advanced: a chain
+must not meet, on resuming, the numbers that drove it to its current state.
+}
 \keyword{internal}
