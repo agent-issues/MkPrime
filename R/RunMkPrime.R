@@ -2816,7 +2816,9 @@ RunMkPrime <- function(data, tree = NULL,
     epochMcmc$minEss  <- NULL
     epochMcmc$jobNIter <- mcmc$nIter
 
-    for (run in seq_len(nRuns)) {
+    # Shortest first: R-hat compares the runs over the length of the shortest,
+    # so resumes that each have time for one run must not all extend run 1.
+    for (run in order(startIters)) {
       epochEnd <- startIters[run] + epochSize - 1L
       if (is.finite(mcmc$nIter)) epochEnd <- min(epochEnd, mcmc$nIter)
       epochMcmc$nIter <- epochEnd
@@ -2850,6 +2852,8 @@ RunMkPrime <- function(data, tree = NULL,
       }
       startIters[run] <- runs[[run]]$actual_iter + 1L
       tooShort <- tooShort || runs[[run]]$stop_reason == "too_short"
+      # Each later run would overrun by a batch.
+      if (isTRUE(.RemainingBudget(mcmc$maxTime, startTime) <= 0)) break
     }
 
     # Checkpoint after each epoch (M-149 #6: record serialPhase = 2)

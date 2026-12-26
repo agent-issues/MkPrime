@@ -177,3 +177,53 @@ test_that("a parameter the model holds constant does not block (#667)", {
   expect_length(unique(res$samples[, "p"]), 1L)
   expect_identical(res$stop_reason, "converged")
 })
+
+# --- #626 ---
+
+test_that("no further run is extended once maxTime is spent (#626)", {
+  ran <- integer(0)
+  local_mocked_bindings(
+    .RunMkPrimeSingleRun = function(mkd, model, mcmc, initialState, moves,
+                                    tipLabels, runIdx, ..., startIter) {
+      ran <<- c(ran, runIdx)
+      # Spends the budget in the third epoch.
+      if (length(ran) == 7L) Sys.sleep(1.1)
+      initialState$actual_iter <- startIter + 999L
+      initialState$stop_reason <- "max_iter"
+      initialState
+    },
+    .CheckConvergenceFromLogs = function(...) NULL
+  )
+  out <- .CrossRunPhase(
+    list(nRuns = 3L, nIter = Inf, checkEvery = 1000L, maxRhat = 1.01,
+         maxTime = 1),
+    c(1001L, 1001L, 1001L)
+  )
+  expect_identical(out$stopReason, "max_time")
+  expect_identical(ran, c(1:3, 1:3, 1L))
+  # Every run comes back, at the length it reached.
+  expect_equal(vapply(out$runs, `[[`, 0, "actual_iter"), c(4000, 3000, 3000))
+  expect_equal(out$actualIter, 4000)
+})
+
+test_that("the shortest run is extended first (#626)", {
+  ran <- integer(0)
+  local_mocked_bindings(
+    .RunMkPrimeSingleRun = function(mkd, model, mcmc, initialState, moves,
+                                    tipLabels, runIdx, ..., startIter) {
+      ran <<- c(ran, runIdx)
+      Sys.sleep(0.2)
+      initialState$actual_iter <- startIter + 999L
+      initialState$stop_reason <- "max_time"
+      initialState
+    },
+    .CheckConvergenceFromLogs = function(...) NULL
+  )
+  # Resumes that each have time for one run must not all go to run 1.
+  .CrossRunPhase(
+    list(nRuns = 3L, nIter = Inf, checkEvery = 1000L, maxRhat = 1.01,
+         maxTime = 0.1),
+    c(3001L, 2001L, 1001L)
+  )
+  expect_identical(ran, 3L)
+})
