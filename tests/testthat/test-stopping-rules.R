@@ -71,3 +71,62 @@ test_that("a resume that adds a criterion must also have checks (#601)", {
   expect_identical(res$stop_reason, "converged")
   expect_lt(res$actual_iter, 5000)
 })
+
+# --- #666 ---
+
+test_that("a serial run does not count the same rows twice (#666)", {
+  set.seed(666)
+  # The check at the tenth row is the first that can be judged; the next ones
+  # read the same ten.
+  res <- .StopRun(nIter = 1e5, thin = 100L, checkEvery = 20L, minEss = 1)
+  expect_identical(res$stop_reason, "converged")
+  expect_gte(nrow(res$samples), 11L)
+})
+
+test_that("a resume does not count its last checked rows again (#666)", {
+  ckp <- file.path(withr::local_tempdir(), "job.ckp")
+  set.seed(6660)
+  # Ends on the first check that can be judged.
+  first <- .StopRun(nIter = 1200L, thin = 100L, checkEvery = 20L, minEss = 1,
+                    checkpointFile = ckp)
+  expect_equal(nrow(first$samples), 10L)
+  expect_identical(readRDS(ckp)$runs[[1]]$convStreak, 1L)
+  res <- ResumeMkPrime(ckp, .mkp_test_pd(), mcmc = list(nIter = 1e5))
+  expect_identical(res$stop_reason, "converged")
+  expect_gte(nrow(res$samples), 11L)
+})
+
+# `.RunSerialRuns()` from its cross-run phase, on runs that only count.
+.CrossRunPhase <- function(mcmc, startIters, ...) {
+  runs <- lapply(startIters, function(i) list(actual_iter = i - 1L))
+  .RunSerialRuns(NULL, NULL, mcmc, runs, NULL, NULL, NULL, 0L, 0L,
+                 logFilePaths = c("a", "b", "c")[seq_along(runs)],
+                 convWindowSize = 0L, treeFilePaths = NULL,
+                 startIters = startIters, startPhase = 2L, ...)
+}
+
+test_that("the cross-run phase does not count the same rows twice (#666)", {
+  counter <- new.env()
+  counter$checks <- 0L
+  local_mocked_bindings(
+    .RunMkPrimeSingleRun = function(mkd, model, mcmc, initialState, ...,
+                                    startIter) {
+      initialState$actual_iter <- startIter + 999L
+      initialState$stop_reason <- "max_iter"
+      initialState
+    },
+    .CheckConvergenceFromLogs = function(...) {
+      counter$checks <- counter$checks + 1L
+      # Rows arrive every 3000 iterations, so on every third check.
+      last <- 3000 * (1 + (counter$checks - 1L) %/% 3L)
+      row <- matrix(0, 1L, 1L, dimnames = list(last, "tree_length"))
+      list(converged = TRUE, maxRhat = 1, perRunSamples = list(row, row))
+    }
+  )
+  out <- .CrossRunPhase(
+    list(nRuns = 2L, nIter = Inf, checkEvery = 1000L, maxRhat = 1.01),
+    c(3001L, 3001L)
+  )
+  expect_identical(out$stopReason, "converged")
+  expect_identical(counter$checks, 4L)
+})

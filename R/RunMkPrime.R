@@ -1606,6 +1606,8 @@ RunMkPrime <- function(data, tree = NULL,
   tuningEverMoved  <- r$tuningEverMoved %||% FALSE
   tuningFreezeStreak <- r$tuningFreezeStreak %||% 0L
   convStreak       <- .ResumedStreak(r, mcmc)
+  # A checkpoint that predates the count may hold rows its streak counted.
+  checkedIdx       <- min(r$checked_idx %||% savedIdx, savedIdx)
   priorSampleSec   <- r$sample_sec %||% 0
   warnedStuckTopology <- r$warnedStuckTopology %||% FALSE
   tuningCandidates <- list()
@@ -2475,8 +2477,11 @@ RunMkPrime <- function(data, tree = NULL,
           ))
         }
         convVerdict  <- .ConvergenceStreak(
-          convStreak, diagCheck$converged || diagCheck$singleTopology
+          convStreak, diagCheck$converged || diagCheck$singleTopology,
+          fresh = r$saved_idx > checkedIdx
         )
+        checkedIdx   <- r$saved_idx
+        r$checked_idx <- checkedIdx
         convStreak   <- convVerdict[["streak"]]
         r$convStreak <- convStreak
         r$streak_criteria <- .StreakCriteria(mcmc)
@@ -2751,6 +2756,7 @@ RunMkPrime <- function(data, tree = NULL,
   # --- Phase 2: cross-run R-hat loop ---
   if (!is.null(shared)) shared$serialPhase <- 2L
   convStreak <- 0L
+  checkedIters <- 0
   repeat {
     if (tooShort) {
       return(list(runs = runs,
@@ -2761,7 +2767,12 @@ RunMkPrime <- function(data, tree = NULL,
     # The logs hold no trees, so minTreeEss is judged on the runs (#505).
     met <- !is.null(diagCheck) && diagCheck$converged &&
       .CrossRunTreesMet(runs, mcmc)
-    convStreak <- .ConvergenceStreak(convStreak, met)
+    # Epochs space these checks, so any new row will do. The parallel parent
+    # polls by the clock, and waits for a checkEvery's worth.
+    loggedIters <- .LogIterations(diagCheck$perRunSamples)
+    convStreak <- .ConvergenceStreak(convStreak, met,
+                                     fresh = loggedIters > checkedIters)
+    checkedIters <- loggedIters
     if (convStreak[["stop"]]) {
       return(list(runs = runs,
                   stopReason = "converged",
