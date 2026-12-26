@@ -118,15 +118,12 @@ test_that("partial-prefix unlink token resolves with a warning", {
 })
 
 test_that("ambiguous unlink prefix errors", {
-  mkd <- .make_mkd()
-  # No current token is an ambiguous prefix of two — fabricate by feeding
-  # a prefix shared by "shape" and "ratemultiplier"? They don't share one.
-  # Test instead that "b" (matches "brlens" alone) is unambiguous, and
-  # then test the ambiguity path by adding more tokens via mocking the
-  # constant — done by checking startsWith logic directly.
-  # In practice: today no real ambiguous prefix exists. Skip this test
-  # until v2 adds tokens that could collide.
-  skip("No ambiguous prefix exists for the current Layer-1 token set")
+  # No two real tokens share a prefix
+  local_mocked_bindings(.kPartitionApiUnlinkTokens = c("shape", "shift"))
+  expect_error(
+    .ValidatePartitionArgs(c(1L, 1L, 2L, 2L), "sh", .make_mkd()),
+    "ambiguous prefix"
+  )
 })
 
 test_that("unknown unlink token errors with `agrep` suggestion", {

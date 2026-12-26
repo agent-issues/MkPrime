@@ -208,6 +208,37 @@ test_that("block_kprime_shift logLik matches full recomputation", {
   expect_equal(st$logLik, fresh_ll, tolerance = 1e-10)
 })
 
+test_that("gibbs_kprime_sweep leaves a k' beyond its window in place (#678)", {
+  tree <- Preorder(.trans_tree())
+  mkd <- MkPrimeData(.trans_pd())
+  model <- MkPrime:::.FinalizeModel(
+    MkPrimeModel(kPrimePrior = "geometric"), tree, mkd)
+  dataPtr <- MkPrime:::.InitMcmcData(mkd, model)
+  StateAt <- function(kPrime) {
+    state0 <- MkPrime:::.InitState(tree, mkd, model)
+    state0$kPrime[] <- as.integer(kPrime)
+    state0$p <- 0.9  # A steep prior ends the window well short of K
+    statePtr <- MkPrime:::.InitMcmcChain(state0)
+    fill_partition_cache(dataPtr, statePtr)
+    allocate_cl_workspace(dataPtr, statePtr)
+    statePtr
+  }
+  Sweep <- function(statePtr) {
+    do_move_cpp(dataPtr, statePtr, 25L, 0L, 0.5, 0.5, 1L, 1.0)
+    get_mcmc_state(statePtr)$kPrime
+  }
+  nCand <- MkPrime:::kprime_sweep_candidates(dataPtr, StateAt(mkd$kObs), 1)
+  beyond <- mkd$kObs + nCand
+  expect_true(all(beyond <= model$kprimeTruncK))
+
+  set.seed(678)
+  expect_identical(Sweep(StateAt(beyond)), as.integer(beyond))
+  # The last candidate is inside the window, so is redrawn...
+  expect_true(all(Sweep(StateAt(beyond - 1L)) < beyond - 1L))
+  # ...as is a k' above K, which has no prior mass.
+  expect_true(all(Sweep(StateAt(model$kprimeTruncK + 1L)) < beyond))
+})
+
 
 test_that("Gibbs kPrime sweep at beta = 0 never draws a zero-likelihood k' (#383)", {
   # Near a tree length of 1e-322 the likelihood is subnormal for k' = 2 but

@@ -173,12 +173,11 @@ test_that("user-supplied empiricalNObs overrides package default", {
   # With custom emp body c(0.99, 0.01) and p = 0.5:
   # P(k' = 2) = 0.99 * 0.5 = 0.495
   expected_kp <- log(0.99 * 0.5)
-  # Strip non-k' terms by computing with same state under custom emp
-  # Just check finite and that the k' contribution differs from default
-  expect_true(is.finite(lp_custom))
   model_default <- MkPrimeModel(expSteps = 10, kPrimePrior = "empirical_geometric")
   lp_default <- MkPrime:::LogPrior(state, model_default, mkd)
-  expect_false(isTRUE(all.equal(lp_custom, lp_default)))
+  # Every other term is common to the two models, so only P(k' = 2) differs.
+  expect_equal(lp_custom - lp_default,
+               expected_kp - log(empiricalNObs$body[[1]] * 0.5))
 })
 
 

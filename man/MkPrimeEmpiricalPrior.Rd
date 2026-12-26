@@ -12,14 +12,12 @@ MkPrimeEmpiricalPrior(
 )
 }
 \arguments{
-\item{body}{Numeric vector of probabilities \code{P(N_obs = 2)},
-\code{P(N_obs = 3)}, ..., \code{P(N_obs = nMax)}.  Need not sum to 1; the
-remaining mass is assumed to lie in the geometric tail.  \code{P(N_obs = 2)}
-must be positive.}
+\item{body}{Numeric vector giving the relative weights of
+\verb{N_obs = 2, ..., nMax}, whose first entry is positive.}
 
-\item{tail_decay}{Geometric decay rate \code{q} for the tail, with
-\verb{0 < q < 1}.  Default \code{0} (no tail; pmf truncated at \code{nMax}).  When
-\code{0}, \code{body} must sum to 1.}
+\item{tail_decay}{Numeric in \verb{[0, 1)} specifying the decay rate \code{q} of a
+geometric tail beyond \code{nMax}; \code{0} gives no tail, and requires \code{body} to
+sum to 1.}
 
 \item{tail_start_k}{Integer specifying the smallest \code{k} governed by the
 tail; must be \code{length(body) + 2L}, as the tail is anchored on the last
@@ -36,10 +34,13 @@ Build a \code{"MkPrimeEmpiricalPrior"} object for use as the \code{empiricalNObs
 argument of \code{\link[=MkPrimeModel]{MkPrimeModel()}}.
 }
 \details{
-The full pmf is
-\deqn{P(N_{obs} = k) = body[k - 1] \quad (k = 2, \ldots, nMax)}
-\deqn{P(N_{obs} = k) = c \cdot q^{k - tail\_start\_k} \quad (k \ge tail\_start\_k)}
-with \code{c = tail_start_p} chosen automatically so the pmf normalises to 1.
+The tail continues the last entry of \code{body}, and body and tail are then
+rescaled together to sum to 1:
+\deqn{P(N_{obs} = k) = body[k - 1] / T \quad (k = 2, \ldots, nMax)}
+\deqn{P(N_{obs} = k) = body[nMax - 1] q^{k - nMax} / T \quad (k > nMax)}
+where \eqn{T = \sum body + body[nMax - 1] q / (1 - q)}.
+So the \code{body} of the returned object is \code{body / T}, not \code{body} itself, and a
+last entry of zero leaves no tail.
 }
 \examples{
 # Uniform on k = 2..5, no tail

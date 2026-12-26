@@ -368,18 +368,6 @@ test_that("(D2) case 31 on class 1 preserves rateLogSd == classRateLogSd[1] lock
 
 
 # ---------------------------------------------------------------------------
-# (E) HN(1) density sanity check at z = 0.5
-# ---------------------------------------------------------------------------
-
-test_that("(E) HN(1) density at z = 0.5 matches log(2) + dnorm", {
-  z <- 0.5
-  expect_equal(log(2) + dnorm(z, 0, 1, log = TRUE),
-               log(2 * dnorm(z, 0, 1)),
-               tolerance = 1e-12)
-})
-
-
-# ---------------------------------------------------------------------------
 # (F) Prior-only smoke: with beta = 0 the MH ratio drops the likelihood and
 #     the chain samples (τ, z_c) from the prior. Compare empirical
 #     marginals against analytic HalfNormal(1) by KS test.

@@ -113,10 +113,7 @@ test_that("C++ and R LogPrior agree for beta_geometric", {
   # C++ path: init data/state pointers
   mcmcData <- MkPrime:::.InitMcmcData(f$mkd, f$model)
   statePtr <- MkPrime:::.InitMcmcChain(state)
-  fill_partition_cache(mcmcData, statePtr)
-
-  cpp_state <- get_mcmc_state(statePtr)
-  expect_equal(cpp_state$logPrior, r_lp, tolerance = 1e-8)
+  expect_equal(eval_log_prior_cpp(mcmcData, statePtr), r_lp, tolerance = 1e-8)
 })
 
 # Note: the axis-aligned Bactrian moves on raw α and β (move codes 27, 28)
@@ -284,40 +281,6 @@ test_that("geometric prior is unaffected by beta_geometric code", {
 
   mcmcData <- MkPrime:::.InitMcmcData(f$mkd, model_geo)
   statePtr <- MkPrime:::.InitMcmcChain(state)
-  fill_partition_cache(mcmcData, statePtr)
-
-  st <- get_mcmc_state(statePtr)
-  expect_equal(st$logPrior, state$log_prior, tolerance = 1e-8)
-})
-
-# --- Beta-Geometric math spot checks -----------------------------------------
-
-test_that("Beta-Geometric PMF is correct for known values", {
-  # P(u=0 | α=1, β=1) = B(2,1)/B(1,1) = 1/2
-  expect_equal(exp(lbeta(2, 1) - lbeta(1, 1)), 0.5)
-  # P(u=1 | α=1, β=1) = B(2,2)/B(1,1) = 1/6
-  expect_equal(exp(lbeta(2, 2) - lbeta(1, 1)), 1/6, tolerance = 1e-10)
-  # P(u=2 | α=1, β=1) = B(2,3)/B(1,1) = 1/12
-  expect_equal(exp(lbeta(2, 3) - lbeta(1, 1)), 1/12, tolerance = 1e-10)
-
-  # Incremental formula: logP(u) = logP(u-1) + log(β+u-1) - log(α+β+u)
-  a <- 1; b <- 1
-  logP0 <- log(a) - log(a + b)
-  logP1 <- logP0 + log(b + 0) - log(a + b + 1)
-  logP2 <- logP1 + log(b + 1) - log(a + b + 2)
-  expect_equal(exp(logP0), 0.5, tolerance = 1e-10)
-  expect_equal(exp(logP1), 1/6, tolerance = 1e-10)
-  expect_equal(exp(logP2), 1/12, tolerance = 1e-10)
-})
-
-test_that("Beta-Geometric sums to 1 (numeric)", {
-  # P(u >= 0 | α, β) should sum to 1
-  a <- 2.5; b <- 0.8
-  logP <- numeric(200)
-  logP[1] <- log(a) - log(a + b)
-  for (u in 2:200) {
-    logP[u] <- logP[u-1] + log(b + u - 2) - log(a + b + u - 1)
-  }
-  total <- sum(exp(logP))
-  expect_equal(total, 1.0, tolerance = 1e-4)
+  expect_equal(eval_log_prior_cpp(mcmcData, statePtr), state$log_prior,
+               tolerance = 1e-8)
 })

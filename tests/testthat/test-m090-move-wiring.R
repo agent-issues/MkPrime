@@ -232,7 +232,7 @@ test_that("Weighted move works with custom nBranchBins via McmcData", {
   # Set custom nBranchBins = 5
   set_branch_bins(dataPtr, 5L)
 
-  # Run weighted_branch_scale (moveType 12) a few times
+  before <- get_mcmc_state(statePtr)$relBrLengths
   ran <- FALSE
   for (i in seq_len(50L)) {
     if (do_move_cpp(dataPtr, statePtr, 12L, 0L, 0.5, 0.5, 1L, 1.0)) {
@@ -240,8 +240,11 @@ test_that("Weighted move works with custom nBranchBins via McmcData", {
       break
     }
   }
-  # At least verify it didn't crash — acceptance depends on data
-  expect_true(TRUE)
+  expect_true(ran)
+  st <- get_mcmc_state(statePtr)
+  expect_false(isTRUE(all.equal(st$relBrLengths, before)))
+  expect_equal(sum(st$relBrLengths), 1)
+  expect_equal(st$logLik, eval_full_loglik_cpp(dataPtr, statePtr))
 })
 
 # ── .AdaptTuning handles new moves gracefully ─────────────────────────────
@@ -298,7 +301,7 @@ test_that("Full MCMC run with Gibbs moves produces valid MkPosterior", {
   fx <- .WiringFixture()
   mcmc <- MkPrimeMCMC(
     nIter = 600L, minWarmup = 200L, maxWarmup = 200L, thin = 10L,
-    nRuns = 1L, maxTime = 60,
+    nRuns = 1L, maxTime = 60, autoTune = FALSE,
     gibbsSpr = TRUE, gibbsSubtreeSwap = TRUE
   )
   result <- .RunWiring(fx, mcmc)
@@ -311,7 +314,7 @@ test_that("Full MCMC run with all moves produces valid MkPosterior", {
   fx <- .WiringFixture()
   mcmc <- MkPrimeMCMC(
     nIter = 600L, minWarmup = 200L, maxWarmup = 200L, thin = 10L,
-    nRuns = 1L, maxTime = 60,
+    nRuns = 1L, maxTime = 60, autoTune = FALSE,
     gibbsSpr = TRUE, gibbsSubtreeSwap = TRUE,
     weightedBranchScale = TRUE, weightedSpr = TRUE,
     weightedSubtreeSwap = TRUE, nBranchBins = 5L, blockGibbsBranch = TRUE

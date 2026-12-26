@@ -243,9 +243,49 @@ test_that("resumed trees have finite edge lengths on neo-free data (#64)", {
 })
 
 
-skip_slow_tests()
+test_that("a serial checkpoint in Phase 2 resumes in Phase 2 (#678)", {
+  skip_on_cran()
+  skip_under_memcheck()
+  tree <- .mkp_test_tree()
+  pd   <- .mkp_test_pd()
+
+  ckpFile <- tempfile(fileext = ".ckp")
+  logFile <- tempfile(fileext = ".log")
+  on.exit(unlink(c(ckpFile, .LogFilePaths(logFile, 2L))), add = TRUE)
+
+  set.seed(678)
+  setTimeLimit(elapsed = 240, transient = TRUE)
+  on.exit(setTimeLimit(elapsed = Inf, transient = TRUE), add = TRUE)
+
+  allow_warning(RunMkPrime(pd, tree,
+    mcmc = MkPrimeMCMC(nRuns = 2L, nIter = 600L, thin = 5L,
+                       maxWarmup = 200L, minWarmup = 200L, autoTune = FALSE,
+                       maxRhat = 1 + 1e-12, maxTime = 120, checkEvery = 200L,
+                       checkpointFile = ckpFile, logFile = logFile)),
+    "stabilis")
+
+  cp <- readRDS(ckpFile)
+  expect_identical(cp$serialPhase, 2L)
+  cp$mcmc$nIter <- 1600L
+  saveRDS(cp, ckpFile)
+
+  # Only a Phase 2 epoch is handed the job's iteration limit.
+  jobNIter <- list()
+  singleRun <- .RunMkPrimeSingleRun
+  local_mocked_bindings(
+    .RunMkPrimeSingleRun = function(mkd, model, mcmc, ...) {
+      jobNIter <<- c(jobNIter, list(mcmc$jobNIter))
+      singleRun(mkd, model, mcmc, ...)
+    }
+  )
+  allow_warning(ResumeMkPrime(ckpFile, pd), "stabilis")
+  expect_identical(lengths(jobNIter), c(1L, 1L))
+})
+
 
 test_that("a fixTopology run resumes with the same move set (#23)", {
+  skip_on_cran()
+  skip_under_memcheck()
   # A fixTopology run must not gain nni/spr/tbr/pspr on resume: the resumed
   # segment would explore topology space the user asked to hold fixed.
   tree <- ape::read.tree(text = "((t1:0.1,t2:0.2):0.15,(t3:0.1,t4:0.3):0.2);")
@@ -285,6 +325,7 @@ test_that("a fixTopology run resumes with the same move set (#23)", {
 })
 
 test_that("maxTime bounds the job, not each run (#13)", {
+  skip_slow_tests()
   # maxTime must bound the job: with a fresh budget per run the real ceiling
   # is nRuns * maxTime, overrunning the external wall clock it was sized for.
   tree <- ape::read.tree(text = "((t1:0.1,t2:0.2):0.15,(t3:0.1,t4:0.3):0.2);")
@@ -319,6 +360,8 @@ test_that("maxTime bounds the job, not each run (#13)", {
 })
 
 test_that("a never-started run resumes into Warmup, not mid-Sample (#94)", {
+  skip_on_cran()
+  skip_under_memcheck()
   tree <- .mkp_test_tree()
   pd   <- .mkp_test_pd()
 
@@ -369,6 +412,8 @@ test_that("a never-started run resumes into Warmup, not mid-Sample (#94)", {
 
 
 test_that("interrupting a resumed run does not rewind the checkpoint (#96)", {
+  skip_on_cran()
+  skip_under_memcheck()
   # `.RunSerialRuns` writes an epoch checkpoint carrying real `actual_iter`
   # values, but `ResumeMkPrime`'s own `runs` is refreshed only on normal
   # return.  The interrupt handler therefore held the pre-resume state, and
