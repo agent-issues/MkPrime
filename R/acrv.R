@@ -23,8 +23,14 @@ DiscreteLognormalRates <- function(rateLogSd, nCat = 6L) {
   # Each category's rate is the lognormal quantile at its interval's
   # midpoint probability -- the intended approximation.
   midpoints <- (seq_len(nCat) - 0.5) / nCat
-  logRates <- qnorm(midpoints, mean = mu, sd = rateLogSd)
-  rates <- exp(logRates)
+  z <- qnorm(midpoints)
+  rates <- exp(mu + rateLogSd * z)
+
+  # Near underflow, scale by the largest, as `MkPrime::lognormal_rates()` does.
+  # `sum(rates)` is NaN once `rateLogSd * z` overflows.
+  if (!isTRUE(sum(rates) >= .Machine$double.xmin / .Machine$double.eps)) {
+    rates <- exp(rateLogSd * (z - max(z)))
+  }
 
   # Normalize to mean 1
   rates / mean(rates)
