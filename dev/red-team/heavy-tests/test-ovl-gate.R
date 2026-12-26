@@ -3,7 +3,7 @@
 # (#719): false-FAIL rates under equal posteriors, detection of unequal ones, and
 # results that must not read as PASS.
 #
-# Run from the repository root (about a minute; compiles nothing, runs no chain):
+# Run from the repository root (one to two minutes; compiles nothing, runs no chain):
 #   Rscript dev/red-team/heavy-tests/test-ovl-gate.R
 
 source("dev/red-team/heavy-tests/marginal-k/T-OVL-sampled-vs-marginal.R")
@@ -46,7 +46,8 @@ Compare <- function(x, y) {
     c(d_mean = r$d_mean, d_sd = r$d_sd,
       gaussian = abs(r$sd_s - r$sd_m) /
         sqrt(r$sd_s ^ 2 / (2 * r$ess_s) + r$sd_m ^ 2 / (2 * r$ess_m)),
-      fail = r$status == "FAIL", pass = r$status == "PASS")
+      fail = r$status == "FAIL", pass = r$status == "PASS",
+      suspect = r$status == "SUSPECT")
   })))
   r$pass <- r$pass == 1
   r$fail <- r$fail == 1
@@ -86,6 +87,23 @@ ok("gate at the grid's own critical value: false-FAIL rate at most 0.3%",
    all(null[, "gate"] <= 0.003))
 ok("the simulation exposes an SE that assumes normal draws",
    all(null[grep("exponential|lognormal", rownames(null)), "gaussian"] > 0.03))
+
+# Below its targets the gate can still FAIL, where batch means are weaker. Twice
+# the nominal rate per comparison is 0.21%; 0.5% is 10 of 2000.
+cat("\nEqual posteriors, chains short of the ESS targets\n")
+for (shape in c("normal", "exponential")) {
+  for (ess in c(200, 100)) {
+    rho <- (N_DRAW / ess - 1) / (N_DRAW / ess + 1)
+    r <- do.call(rbind, lapply(1:4, function(i) {
+      Compare(Chains(shape, rho, N_SIM / 4L), Chains(shape, rho, N_SIM / 4L))
+    }))
+    cat(sprintf("  %-12s ESS %d: FAIL %.2f%%, SUSPECT %.2f%%, PASS %.2f%%\n", shape,
+                as.integer(ess), 100 * mean(r$fail), 100 * mean(r$suspect),
+                100 * mean(r$pass)))
+    ok(sprintf("%s, ESS %d: false-FAIL rate at most 0.5%%, never a PASS", shape,
+               as.integer(ess)), mean(r$fail) <= 0.005 && !any(r$pass))
+  }
+}
 
 ## ---- Real differences ------------------------------------------------------
 cat("\nDetection of a difference at the tolerance, autocorrelated chains\n")
@@ -134,7 +152,7 @@ ok("no draws at all is INCONCLUSIVE",
 ok("a non-finite draw is a FAIL", Status(iid, replace(other, 9L, NaN)) == "FAIL")
 ok("too few effective draws is INCONCLUSIVE",
    Status(iid[1:500], other[1:500]) == "INCONCLUSIVE")
-slowPair <- Chains("normal", 0.9, 100L)
+slowPair <- Chains("normal", 0.85, 100L) # ESS about 400
 shifted <- Compare(slowPair[, 1:50], slowPair[, 51:100] + 2)
 ok("a gross difference is a FAIL short of the ESS targets", all(shifted$fail))
 ok("a gross difference below the ESS floor is SUSPECT",

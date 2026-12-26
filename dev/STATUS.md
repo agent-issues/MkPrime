@@ -74,7 +74,8 @@ deferred to v1.x — not in v1.
   Has run, never PASSed: FAIL on Hamilton (2026-06-02, the freeze below); then,
   redesigned, a gated `p` FAIL (d_sd 3.18) that a longer run left inconclusive and
   an unexplained moves-on FAIL (2026-06-02, Phase 2 below). At the same budget on
-  `aa601da5`, all 16 cells were INCONCLUSIVE (agent-issues/MkPrime#719).
+  `aa601da5` the grid was INCONCLUSIVE, with 8 of 48 comparisons conclusive
+  (agent-issues/MkPrime#719).
 - Model A SBC on p (§7.3): **VALIDATED CLEAN (2026-05-31).** Two bugs were
   found and fixed en route: MARGINAL-K-INIT-001 (init-logLik freeze, 8a26872)
   and MARGINAL-K-TRUNC-001 (geometric truncation normaliser, e5ebf90). Post-fix

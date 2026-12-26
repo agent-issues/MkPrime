@@ -34,7 +34,8 @@
 #     and so over-rejects on MCMC output. |mean_S - mean_M| and |log(sd_S / sd_M)|
 #     are each compared with a standard error from BATCH MEANS, of the draws and
 #     of their squared deviations. Neither assumes a shape for the posterior.
-#     ALPHA is the chance that any test in the grid fails two equal posteriors.
+#     ALPHA is the nominal chance that any test in the grid fails two equal
+#     posteriors; near ESS_FLOOR it is nearer 9% (test-ovl-gate.R).
 #  3. ESS TARGETS set by the difference the tests must be able to see: MEAN_TOL
 #     posterior SDs, or an SD_TOL-fold ratio of sds. Short of its target, a
 #     cell/param cannot PASS. A difference is a FAIL from ESS_FLOOR up; below
@@ -42,8 +43,8 @@
 #
 # BUDGET. A pilot of each arm sets the length of a separate main run, so that no
 # chain is stopped because its own ESS looked good. At 1-1.3 ms (sampled_k) and
-# 5.5-6.6 ms (marginal_k) an iteration, a default cell needs roughly 0.5-1 million
-# iterations per arm: 1-2.5 hours, or about 5 at the MAX_ITER cap.
+# 5.5-6.6 ms (marginal_k) an iteration, a default cell needs roughly 0.5-1.5
+# million iterations per arm: 1-3 hours, or about 5 at the MAX_ITER cap.
 #
 # The arms have different seeds: the standard errors assume independent chains.
 #
@@ -95,7 +96,7 @@ P_TRUE     <- 0.25        # k' ~ 2 + Geo(0.25): mean ~5 states. Low p keeps a re
                           # (more tips observe more states), so k' spread + p
                           # identifiability survive => the marginalisation is exercised.
 N_BATCH    <- 50L         # per chain: about 8 or more effective draws in each
-ALPHA      <- 0.05        # false-FAIL rate of the whole grid
+ALPHA      <- 0.05        # nominal false-FAIL rate of the whole grid
 POWER      <- 0.8         # chance of seeing a difference of the size below
 MEAN_TOL   <- 0.25        # between means, in posterior SDs
 SD_TOL     <- 1.25        # ratio of sds

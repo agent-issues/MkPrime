@@ -23,7 +23,7 @@ They say nothing about the current default.
 Posterior overlap between `sampled_k` and `marginal_k` modes on the same
 dataset across a small `(n_tip × n_char)` grid. Equivalence test per
 parameter per cell: the difference in mean and in log sd, in batch-means standard
-errors, against a critical value that gives the whole grid a 5% false-FAIL rate.
+errors, against a critical value set for a 5% false-FAIL rate over the whole grid.
 
 **Pass bar.** A cell/parameter is INCONCLUSIVE unless both arms have the ESS
 needed to see a 0.25 SD shift in the mean (628 on the default grid) and a 1.25x
@@ -33,7 +33,7 @@ and at least half the cells of each parameter are conclusive at each tree size.
 A PASS does not show that a move used by both modes is correct.
 
 **Budget.** A pilot sets each main run's length. A default cell takes roughly
-1-2.5 hours, so the grid belongs on Hamilton: `submit-marginal-k-ovl.sh`.
+1-3 hours, so the grid belongs on Hamilton: `submit-marginal-k-ovl.sh`.
 
 **Quick local run** (end-to-end check only; INCONCLUSIVE by design):
 
