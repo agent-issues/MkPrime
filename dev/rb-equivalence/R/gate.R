@@ -220,9 +220,10 @@ SplitIndicators <- function(mkTrees, rbTrees) {
 
 #' Effective sample size of each split's presence/absence trace, at most the
 #' number of trees; `NA` for a split that every tree, or no tree, holds.
-SplitEss <- function(runs) {
+#' @param which Integer vector selecting the splits to measure.
+SplitEss <- function(runs, which = seq_along(runs[[1]]$hits)) {
   nDraws <- sum(vapply(runs, `[[`, integer(1), "n"))
-  vapply(seq_along(runs[[1]]$hits), function(j) {
+  vapply(which, function(j) {
     traces <- vapply(runs, function(run) {
       replace(double(run$n), run$hits[[j]], 1)
     }, double(runs[[1]]$n))
@@ -255,7 +256,8 @@ SplitEss <- function(runs) {
 #' @param alpha Family-wise false-fail rate over all splits tested.
 #' @param tolerance Frequency difference the test must be able to see.
 #' @param mkTreeEss,rbTreeEss Numeric giving the ESS of each sampler's trees.
-#' @return Data frame, one row per split.
+#' @return Data frame, one row per split. `mkp_ess` and `rb_ess` are lower bounds
+#' for an untested split if those bounds already give enough power.
 SplitFreqTest <- function(indicators, alpha = 0.05, power = 0.8,
                           tolerance = 0.125, minEss = 256,
                           mkTreeEss = NA_real_, rbTreeEss = NA_real_) {
@@ -271,21 +273,41 @@ SplitFreqTest <- function(indicators, alpha = 0.05, power = 0.8,
   # Slack: frequencies are sums of rounded fractions.
   tested <- pooled > minFreq - 1e-9 & pooled < 1 - minFreq + 1e-9
 
-  Ess <- function(runs, treeEss) {
-    ess <- SplitEss(runs)
+  zCrit <- stats::qnorm(1 - alpha / (2 * max(1L, sum(tested))))
+  Se <- function(freq, mkEss, rbEss) {
+    sqrt(freq * (1 - freq) * (1 / mkEss + 1 / rbEss))
+  }
+  Mdd <- function(mkEss, rbEss) {
+    (zCrit + stats::qnorm(power)) *
+      Se(ifelse(tested, pooled, tolerance / 2), mkEss, rbEss)
+  }
+
+  # A split's m rarer states are most autocorrelated in one unbroken visit,
+  # which leaves nDraws / m effective draws; estimates fall to about half that,
+  # so a third is a safe bound. It spares measuring ESS, which is slow, for most
+  # of the thousands of rare splits in a diffuse posterior.
+  BoundedEss <- function(runs, freq, treeEss) {
+    ess <- 1 / (3 * pmin(freq, 1 - freq))
+    ess[tested] <- SplitEss(runs, which(tested))
     known <- c(ess[tested], treeEss)
     known <- known[is.finite(known)]
-    ess[!is.finite(ess)] <- if (length(known)) min(known) else NA_real_
+    constant <- freq %in% c(0, 1)
+    ess[constant] <- if (length(known)) min(known) else NA_real_
     ess
   }
-  mkEss <- Ess(indicators$mk, mkTreeEss)
-  rbEss <- Ess(indicators$rb, rbTreeEss)
+  mkEss <- BoundedEss(indicators$mk, mkFreq, mkTreeEss)
+  rbEss <- BoundedEss(indicators$rb, rbFreq, rbTreeEss)
+  unclear <- which(!tested & Mdd(mkEss, rbEss) > tolerance)
+  Measured <- function(ess, runs) {
+    measured <- SplitEss(runs, unclear)
+    ess[unclear] <- ifelse(is.finite(measured), measured, ess[unclear])
+    ess
+  }
+  mkEss <- Measured(mkEss, indicators$mk)
+  rbEss <- Measured(rbEss, indicators$rb)
 
-  zCrit <- stats::qnorm(1 - alpha / (2 * max(1L, sum(tested))))
-  Se <- function(freq) sqrt(freq * (1 - freq) * (1 / mkEss + 1 / rbEss))
-  z <- ifelse(tested, (mkFreq - rbFreq) / Se(pooled), NA_real_)
-  mdd <- (zCrit + stats::qnorm(power)) *
-    Se(ifelse(tested, pooled, tolerance / 2))
+  z <- ifelse(tested, (mkFreq - rbFreq) / Se(pooled, mkEss, rbEss), NA_real_)
+  mdd <- Mdd(mkEss, rbEss)
   slow <- tested & !is.na(z) & pmin(mkEss, rbEss) < minEss
   data.frame(
     split = as.character(names(indicators$mk[[1]]$hits)),
