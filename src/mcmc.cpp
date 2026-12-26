@@ -805,7 +805,8 @@ static inline double state_class_rate_norm(
 static inline PartEvalParams part_eval_params(
     const McmcData& data, const McmcState& state, int partIdx,
     double classRateNorm) {
-  if (state.usePartitioned) {
+  // An extension may claim every character, leaving no partition to look up.
+  if (state.usePartitioned && !data.parts.empty()) {
     return partitioned_eval_params(data, partIdx,
                                    state.classRateLogSd, state.classRate,
                                    state.rateNeo, classRateNorm);
@@ -984,10 +985,10 @@ void fill_partition_cache(SEXP dataPtr, SEXP statePtr) {
   // value may differ (e.g. ascertainment correction edge-cases returning -Inf).
   // A self-consistent logLik is required for the MH acceptance ratio.
   state->logLik = totalLogLik;
-  // Likewise the prior: the R-computed initial value may use settings (e.g.
-  // classRateConcentration) that would offset the first MH ratio if they
-  // drifted from the C++ prior.
-  if (state->usePartitioned) state->logPrior = compute_log_prior(*data, *state);
+  // Likewise the prior.  A checkpoint's value was scored under the prior of the
+  // run that wrote it, which a resume may change; kept as the baseline, a
+  // higher one rejects every move that touches the prior (#634).
+  state->logPrior = compute_log_prior(*data, *state);
 
   // MARGINAL-K-INIT-001: under marginal_k the partition sum above is the
   // FIXED-kPrime likelihood (kPrime pinned to kObs), which sits ~+9.68 nats
@@ -2940,20 +2941,21 @@ static bool swap_neighbourhood_full(McmcData* data, McmcState* state,
 // set_branch_bins() at MCMC init — no static globals or lazy init.
 
 // Log proposal density of a branch fraction drawn by selecting a bin with
-// probability proportional to `weights`, then drawing from the Beta centred
+// probability proportional to exp(logW), then drawing from the Beta centred
 // on that bin's midpoint.  The bin is auxiliary and not carried in the state,
 // so it is integrated out: the Beta components have full support on (0, 1),
-// so any bin could have produced the fraction drawn.  `weights` need not be
-// normalised; its sum is the same in both directions and cancels.
-static double bin_mixture_logdensity(const std::vector<double>& weights,
-                                     double f, const BranchBins& bins) {
+// so any bin could have produced the fraction drawn.  The weights need not be
+// normalised: a caller comparing two mixtures must account for any normaliser
+// or offset that differs between them.
+static double log_bin_mixture(const std::vector<double>& logW, double f,
+                              const BranchBins& bins) {
   const double conc = bins.concentration;
   double logMax = R_NegInf;
   std::vector<double> terms(bins.nBins, R_NegInf);
   for (int b = 0; b < bins.nBins; ++b) {
-    if (!(weights[b] > 0.0)) continue;
+    if (!R_FINITE(logW[b])) continue;
     const double mid = bins.mids[b];
-    terms[b] = std::log(weights[b])
+    terms[b] = logW[b]
              + R::dbeta(f, mid * conc + 1.0, (1.0 - mid) * conc + 1.0, 1);
     if (terms[b] > logMax) logMax = terms[b];
   }
@@ -2962,6 +2964,15 @@ static double bin_mixture_logdensity(const std::vector<double>& weights,
   for (int b = 0; b < bins.nBins; ++b)
     if (R_FINITE(terms[b])) sum += std::exp(terms[b] - logMax);
   return logMax + std::log(sum);
+}
+
+// The same density from weights on the natural scale.
+static double bin_mixture_logdensity(const std::vector<double>& weights,
+                                     double f, const BranchBins& bins) {
+  std::vector<double> logW(weights.size());
+  for (size_t b = 0; b < weights.size(); ++b)
+    logW[b] = weights[b] > 0.0 ? std::log(weights[b]) : R_NegInf;
+  return log_bin_mixture(logW, f, bins);
 }
 
 // Validation hook: the same mixture the weighted moves' Hastings ratio uses.
@@ -3402,12 +3413,8 @@ static bool weighted_spr_impl(McmcData* data, McmcState* state,
 
   // Self marginal
   double mSelf = 0.0;
-  std::vector<double> selfW(nBins);
-  for (int b = 0; b < nBins; ++b) {
-    selfW[b] = R_FINITE(selfLL[b]) ?
-                 std::exp(beta * (selfLL[b] - globalMax)) : 0.0;
-    mSelf += selfW[b];
-  }
+  for (int b = 0; b < nBins; ++b)
+    if (R_FINITE(selfLL[b])) mSelf += std::exp(beta * (selfLL[b] - globalMax));
 
   // Candidate marginals
   std::vector<double> mCand(nCand);
@@ -3481,10 +3488,16 @@ static bool weighted_spr_impl(McmcData* data, McmcState* state,
   //     The selection normaliser cancels: both directions prune to the same
   //     residual tree and enumerate its edges against the same bins.
   //     Reaching x from y is a CANDIDATE draw onto the merged edge, not y's
-  //     self-draw, which is why selfW carries the reverse weight.  Derivation
+  //     self-draw, which is why selfLL carries the reverse weight.  Derivation
   //     term by term: dev/red-team/proofs/weighted-spr-hastings.md.
-  double logHR = bin_mixture_logdensity(selfW, fOld, bins)
-               - bin_mixture_logdensity(candW[chosen], fNew, bins)
+  //     Log weights, because exp() underflows when the current position lies
+  //     far below the best candidate (#562).
+  auto logWeights = [beta](std::vector<double> ll) {
+    for (double& x : ll) x = R_FINITE(x) ? beta * x : R_NegInf;
+    return ll;
+  };
+  double logHR = log_bin_mixture(logWeights(selfLL), fOld, bins)
+               - log_bin_mixture(logWeights(candLL[chosen]), fNew, bins)
                + std::log(lReg) - std::log(lMerge);
   if (!R_FINITE(logHR)) return false;
 
@@ -3615,17 +3628,6 @@ static void weighted_swap_neighbourhood(
     for (int b = 0; b < nBins; ++b)
       sum += std::exp(nb.logW[pi][b] - logMax);
   nb.logZ = logMax + std::log(sum);
-}
-
-// Log density of fraction `f` under the bin mixture with log weights `logW`.
-static double log_bin_mixture(const std::vector<double>& logW, double f,
-                              const BranchBins& bins) {
-  double logMax = R_NegInf;
-  for (double lw : logW) if (lw > logMax) logMax = lw;
-  if (!R_FINITE(logMax)) return R_NegInf;
-  std::vector<double> w(logW.size());
-  for (size_t b = 0; b < logW.size(); ++b) w[b] = std::exp(logW[b] - logMax);
-  return logMax + bin_mixture_logdensity(w, f, bins);
 }
 
 static bool weighted_subtree_swap_impl(McmcData* data, McmcState* state,
@@ -3770,7 +3772,8 @@ static const int kNScalarParams =
   static_cast<int>(sizeof(kScalarParams) / sizeof(kScalarParams[0]));
 
 // Indices past the core table address extension parameters (#441):
-// kNScalarParams + j is state->extParams[j]. They enter only the prior.
+// kNScalarParams + j is state->extParams[j]. They enter the extensions' log
+// prior and extLogLik, never the core likelihood.
 static inline bool is_ext_scalar(int paramIdx) {
   return paramIdx >= kNScalarParams;
 }

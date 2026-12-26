@@ -94,6 +94,22 @@ MkPrimeExtension <- function(pointer) {
   extensions
 }
 
+# The engine cannot tell a one-class user partition from none.
+.RefuseClaimUnderPartition <- function(model) {
+  claims <- vapply(model$extensions, function(ext) {
+    isTRUE(ext$claims_neomorphic)
+  }, logical(1))
+  if (any(claims)) {
+    cli::cli_abort(c(
+      "An extension that claims characters cannot be used with a user
+       partition.",
+      i = "Drop {.arg partition}, or the extension."
+    ))
+  }
+  # Return:
+  invisible(NULL)
+}
+
 .ExtensionPointers <- function(model) {
   lapply(model$extensions, function(ext) ext$pointer())
 }

@@ -269,6 +269,8 @@
 # class_rate is identically 1 (the §7b numeric-equivalence regime).
 .InitStatePartitioned <- function(tree, mkd, model, partitionSpec,
                                   initValues = NULL) {
+  .RefuseClaimUnderPartition(model)
+
   # Build base state via the existing legacy initializer (bit-identical
   # to the §7a-locked path).
   state <- .InitState(tree, mkd, model, initValues)
