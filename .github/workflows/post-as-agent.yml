@@ -11,8 +11,8 @@
 #
 # delete-branch exists because the proxy refuses branch deletes. It runs
 # in its own job with github.token (a deletion has no author to attribute),
-# and refuses the default branch, protected branches, and the head of any
-# open PR.
+# and refuses the default branch, protected branches, and the head or base
+# of any open PR.
 #
 # Must be on `main`: workflow_dispatch runs only workflows on the default
 # branch (or the ref it is dispatched against).
@@ -162,6 +162,11 @@ jobs:
           openPrs=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json url --jq '.[].url')
           if [ -n "$openPrs" ]; then
             echo "::error::refusing to delete '$BRANCH', head of open PR(s): $openPrs"
+            exit 1
+          fi
+          basedPrs=$(gh pr list --repo "$REPO" --base "$BRANCH" --state open --json url --jq '.[].url')
+          if [ -n "$basedPrs" ]; then
+            echo "::error::refusing to delete '$BRANCH', base of open PR(s): $basedPrs"
             exit 1
           fi
 
