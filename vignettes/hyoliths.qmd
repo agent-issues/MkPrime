@@ -205,6 +205,17 @@ posterior <- RunMkPrime(
   model      = model,
   mcmc       = mcmcProduction
 )
+```
+
+The draws are streamed to the log files, not held in `posterior`.
+Load them, both pooled and by run (for R-hat), before saving:
+
+```{r load-draws}
+#| eval: false
+posterior$samples <- ReadMkLog(posterior$logFile)
+for (i in seq_along(posterior$per_run)) {
+  posterior$per_run[[i]]$samples <- ReadMkLog(posterior$logFile[i])
+}
 saveRDS(posterior, "hyoliths_posterior.rds")
 ```
 
@@ -228,7 +239,8 @@ alongside the logs, model and MCMC metadata are restored as well.
 
 To **resume** a run from where it left off instead of just loading the
 partial samples, re-run the same `RunMkPrime()` call without
-`overwrite = TRUE` — the checkpoint is detected and the chain continues:
+`overwrite = TRUE` — the checkpoint is detected and the chain continues
+(load the draws afterwards, as above):
 
 ```{r resume}
 #| eval: false
@@ -304,8 +316,9 @@ summary(posteriorDemo)
 ### k' posterior estimates
 
 Characters with posterior k' > kObs (observed state count) carry probability
-that additional states exist but were not sampled. To examine these from a
-production run:
+that additional states exist but were not sampled. To examine these (for a
+production run, replace `posteriorDemo` with `posterior`, after loading its
+draws):
 
 ```{r kprime-summary}
 kprimeCols <- grep("^kPrime_", colnames(posteriorDemo$samples), value = TRUE)
@@ -328,7 +341,7 @@ allTrees <- posterior$trees
 
 # Identify and exclude rogue taxa that destabilize the consensus
 rogues <- Rogue::QuickRogue(allTrees)
-rogueNames <- rogues$taxon[nzchar(rogues$taxon, keepNA = FALSE)]
+rogueNames <- rogues$taxon[!is.na(rogues$taxon)]
 if (length(rogueNames) > 0L) {
   cat("Rogue taxa identified:", paste(rogueNames, collapse = ", "), "\n")
   allTrees <- lapply(allTrees, ape::drop.tip, tip = rogueNames)
@@ -354,7 +367,7 @@ allTrees <- posteriorDemo$trees
 rogueNames <- character(0)
 if (requireNamespace("Rogue", quietly = TRUE)) {
   rogues <- Rogue::QuickRogue(sample(allTrees, 10))
-  rogueNames <- rogues$taxon[nzchar(rogues$taxon, keepNA = FALSE)]
+  rogueNames <- rogues$taxon[!is.na(rogues$taxon)]
 }
 if (length(rogueNames) > 0L) {
   cat("Rogue taxa:", paste(rogueNames, collapse = ", "), "\n")
@@ -370,6 +383,9 @@ plot(consensus, cex = 0.6, main = consTitle)
 
 
 ## Saving and resuming
+
+The saved object keeps its draws if they were [loaded](#running-the-analysis)
+first:
 
 ```{r save-load}
 #| eval: false
@@ -387,12 +403,11 @@ suffix omitted for a single run):
 |------|--------|----------|
 | `hyoliths_1.log` | Tab-separated, one header row | `Sample` (MCMC iteration) plus one column per scalar and vector parameter, flushed in batches of `bufferSize` rows (default 500) |
 | `hyoliths_trees_1.nwk` | One Newick tree string per line | The sampled topology and branch lengths at each `treeThin`-boundary iteration |
-| `hyoliths_1.ckp` | R serialized object (`saveRDS`) | This run's chain state, written by its worker process |
+| `hyoliths.ckp` | R serialized object (`saveRDS`) | The state of all runs, read by `ResumeMkPrime()` |
 
-A single master checkpoint, `hyoliths.ckp`, is also written from the
-combined state of all runs; it is what `ResumeMkPrime()` reads by default.
-If the parent process dies abnormally, `ResumeMkPrime()` falls back to
-synthesising it from the per-run `.ckp` files above.
+With `nCore > 1`, each worker process also writes its run's state to
+`hyoliths_1.ckp`, `hyoliths_2.ckp`, ...; if the parent process dies
+abnormally, `ResumeMkPrime()` rebuilds `hyoliths.ckp` from these.
 
 Lines in the `.log` file beginning `#` record move-weight diagnostics
 written periodically during tuning; `ReadMkLog()` and external TSV readers
