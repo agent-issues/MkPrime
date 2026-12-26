@@ -81,6 +81,20 @@
   tryCatch(tools::pskill(as.integer(pid), 0L) == 0L, error = function(e) FALSE)
 }
 
+# Start `scriptFile` in an Rscript process, logging its output to `logDir`.
+# @keywords internal
+.LaunchRscript <- function(scriptFile, logDir) {
+  processx::process$new(
+    "Rscript",
+    args      = scriptFile,
+    # Otherwise collecting the handle, or quitting R, kills the job
+    cleanup   = FALSE,
+    supervise = FALSE,
+    stdout    = file.path(logDir, "mkp_stdout.txt"),
+    stderr    = file.path(logDir, "mkp_stderr.txt")
+  )
+}
+
 # Relaunch a stopped run from its checkpoint.
 # Clears stale signal files, relaunches the existing mkp_run.R script
 # (which calls RunMkPrime with overwrite=FALSE once mkp_resume.flag exists,
@@ -103,13 +117,7 @@
   }
   file.create(.MkResumeFlagPath(job$logDir))
 
-  proc <- processx::process$new(
-    "Rscript",
-    args      = scriptFile,
-    supervise = FALSE,
-    stdout    = file.path(job$logDir, "mkp_stdout.txt"),
-    stderr    = file.path(job$logDir, "mkp_stderr.txt")
-  )
+  proc <- .LaunchRscript(scriptFile, job$logDir)
 
   job$pid       <- proc$get_pid()
   job$startTime <- Sys.time()
@@ -504,13 +512,7 @@ MkBayesianServer <- function(id, dataset, startTree = NULL) {
       saveRDS(job, jobFile)
 
       # Launch detached Rscript
-      proc <- processx::process$new(
-        "Rscript",
-        args      = scriptFile,
-        supervise = FALSE,
-        stdout    = file.path(logDir, "mkp_stdout.txt"),
-        stderr    = file.path(logDir, "mkp_stderr.txt")
-      )
+      proc <- .LaunchRscript(scriptFile, logDir)
       job$pid <- proc$get_pid()
       saveRDS(job, jobFile)
 
