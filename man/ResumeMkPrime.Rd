@@ -43,7 +43,8 @@ checkpoint's is an error.}
 settings, or an \code{MkPrimeMCMC} object (or a named list of its fields)
 whose run-bounding settings -- \code{nIter}, \code{maxTime}, \code{minEss},
 \code{minTreeEss}, \code{cancelFile}, \code{nCore}, \code{pollInterval}, \code{cancelGrace},
-\code{progressFn} and \code{plotEvery} -- replace the checkpoint's.  Other
+\code{progressFn} and \code{plotEvery} -- replace the checkpoint's, as does
+\code{checkEvery} if the checkpoint made no convergence checks.  Other
 settings fix the sampler and are kept from the checkpoint, with a
 warning where they differ.  \code{\link[=RunMkPrime]{RunMkPrime()}} passes the options it was
 given when it resumes automatically.}

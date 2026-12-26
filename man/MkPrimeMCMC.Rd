@@ -139,7 +139,8 @@ pseudo-ESS, via \strong{TreeDist}) each run must reach before it may stop;
 \code{NULL} disables tree-ESS-based stopping.}
 
 \item{checkEvery}{Integer giving the iterations between convergence checks,
-of which two in a row must pass before sampling stops.}
+of which two in a row must pass before sampling stops; \code{0} or \code{NULL}
+makes none, and is an error if \code{minEss}, \code{maxRhat} or \code{minTreeEss} is set.}
 
 \item{cancelFile}{Path to a cancel-signal file. \code{NULL} (default) disables
 cancel-file checking. When set, \code{\link[=RunMkPrime]{RunMkPrime()}} checks whether this file

@@ -69,7 +69,8 @@
 #'   pseudo-ESS, via **TreeDist**) each run must reach before it may stop;
 #'   `NULL` disables tree-ESS-based stopping.
 #' @param checkEvery Integer giving the iterations between convergence checks,
-#'   of which two in a row must pass before sampling stops.
+#'   of which two in a row must pass before sampling stops; `0` or `NULL`
+#'   makes none, and is an error if `minEss`, `maxRhat` or `minTreeEss` is set.
 #' @param cancelFile Path to a cancel-signal file. `NULL` (default) disables
 #'   cancel-file checking. When set, [RunMkPrime()] checks whether this file
 #'   exists between batches: every 500 iterations or fewer during warmup and
@@ -664,7 +665,18 @@ MkPrimeMCMC <- function(
   )
   tuning <- modifyList(defaults, tuning)
 
-  if (!is.null(checkEvery)) checkEvery <- as.integer(checkEvery)
+  # A fraction below 1 would become 0, which means never.
+  if (!is.null(checkEvery)) {
+    if (!is.numeric(checkEvery) || length(checkEvery) != 1L ||
+        !isTRUE(checkEvery == 0 || checkEvery >= 1) ||
+        checkEvery > .Machine$integer.max) {
+      cli::cli_abort("{.arg checkEvery} must be a positive integer, or \\
+                      {.code 0} or {.code NULL} for no convergence checks.")
+    }
+    checkEvery <- as.integer(checkEvery)
+  }
+  .RequireChecks(list(minEss = minEss, maxRhat = maxRhat,
+                      minTreeEss = minTreeEss, checkEvery = checkEvery))
   if (!is.null(plotEvery)) plotEvery <- as.integer(plotEvery)
 
   nCore <- as.integer(nCore)

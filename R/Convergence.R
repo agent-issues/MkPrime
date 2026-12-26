@@ -326,6 +326,24 @@ print.MkpDiagnostics <- function(x, ...) {
   list(streak = streak, stop = streak >= .kConvergenceStreak)
 }
 
+# A criterion is judged only at convergence checks, so a job that sets one but
+# makes no checks would never stop for it.
+.RequireChecks <- function(mcmc) {
+  criteria <- c("minEss", "maxRhat", "minTreeEss")
+  set <- criteria[!vapply(criteria, function(x) is.null(mcmc[[x]]),
+                          logical(1))]
+  if (length(set) && !isTRUE(mcmc$checkEvery > 0)) {
+    cli::cli_abort(c(
+      "{.arg {set}} cannot stop the job, as {.arg checkEvery} allows no \\
+       convergence checks.",
+      "i" = "Set {.arg checkEvery} to a positive integer, or {.arg {set}} \\
+             to {.code NULL}."
+    ))
+  }
+  invisible()
+}
+
+
 # Iterations the runs' logs reach, summed over runs. Rows would undercount
 # once a worker adapts its thin, which the parent does not see (#506).
 .LogIterations <- function(perRunSamples) {

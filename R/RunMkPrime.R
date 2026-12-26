@@ -380,6 +380,7 @@ RunMkPrime <- function(data, tree = NULL,
   }
   isStreaming     <- TRUE
   convWindowSize  <- .ComputeConvWindowSize(mcmc)
+  .RequireChecks(mcmc)
   .WarnUnreachableCriteria(mcmc)
 
   # Per-run tree files (mirrors per-run log convention).  Each run writes
@@ -4633,12 +4634,15 @@ RunMkPrime <- function(data, tree = NULL,
     !identical(override[[f]], mcmc[[f]])
   }, logical(1))
   fields <- names(override)[differs]
-  applied <- intersect(fields, .kResumableMcmc)
+  # A job that made no checks needs some before it can take on a criterion.
+  resumable <- c(.kResumableMcmc,
+                 if (!isTRUE(mcmc$checkEvery > 0)) "checkEvery")
+  applied <- intersect(fields, resumable)
   # In a whole MkPrimeMCMC object, NULL and "auto" are unresolved defaults,
   # not a request to change what the run resolved them to.
   kept <- Filter(function(f) {
     !is.null(override[[f]]) && !identical(override[[f]], "auto")
-  }, setdiff(fields, .kResumableMcmc))
+  }, setdiff(fields, resumable))
   for (f in applied) {
     mcmc[f] <- list(override[[f]])
   }
@@ -4685,7 +4689,8 @@ RunMkPrime <- function(data, tree = NULL,
 #'   settings, or an `MkPrimeMCMC` object (or a named list of its fields)
 #'   whose run-bounding settings -- `nIter`, `maxTime`, `minEss`,
 #'   `minTreeEss`, `cancelFile`, `nCore`, `pollInterval`, `cancelGrace`,
-#'   `progressFn` and `plotEvery` -- replace the checkpoint's.  Other
+#'   `progressFn` and `plotEvery` -- replace the checkpoint's, as does
+#'   `checkEvery` if the checkpoint made no convergence checks.  Other
 #'   settings fix the sampler and are kept from the checkpoint, with a
 #'   warning where they differ.  [RunMkPrime()] passes the options it was
 #'   given when it resumes automatically.
@@ -4797,6 +4802,7 @@ ResumeMkPrime <- function(checkpointFile, data, tree = NULL,
   checkpoint <- .RebaseCheckpoint(checkpoint, checkpointFile, runDir)
   runs <- checkpoint$runs
   mcmc <- .ResumeMcmc(checkpoint$mcmc, mcmcOverride)
+  .RequireChecks(mcmc)
   .ClearObeyedCancelFile(mcmc$cancelFile, checkpoint$runs)
   mcmc$tipLabels <- rownames(mkd$matrix)
   for (f in c("logFile", "treeFile", "checkpointFile")) {
