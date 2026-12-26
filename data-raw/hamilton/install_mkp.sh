@@ -36,12 +36,14 @@ if (length(to_install)) {
     quiet = FALSE)
 }
 
-# Install mkp from tarball
-install.packages(
-  "/nobackup/pjjg18/mkp-study/MkPrime_0.0.0.9000.tar.gz",
-  lib = lib,
-  repos = NULL,
-  type = "source")
+# Install mkp from tarball. `install.packages()` only warns when a source
+# install fails, which leaves the previous build to be loaded below.
+tarball <- "/nobackup/pjjg18/mkp-study/MkPrime_0.0.0.9000.tar.gz"
+Sys.setenv(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep))
+status <- system2(file.path(R.home("bin"), "R"),
+                  c("CMD", "INSTALL", paste0("--library=", lib),
+                    shQuote(tarball)))
+if (status != 0L) stop("MkPrime failed to install")
 
 # Verify
 library(MkPrime, lib.loc = lib)
@@ -52,5 +54,11 @@ cat("RemoteSha:", if (is.null(sha)) "NONE" else sha, "\n")
 if (is.null(sha)) {
   cat("WARNING: tarball carries no RemoteSha; results from this build cannot be tied",
       "to a commit. Build it with data-raw/hamilton/build_mkp_tarball.sh.\n")
+}
+unpacked <- tempfile()
+untar(tarball, "MkPrime/DESCRIPTION", exdir = unpacked)
+wanted <- read.dcf(file.path(unpacked, "MkPrime/DESCRIPTION"), "RemoteSha")[[1L]]
+if (!identical(if (is.null(sha)) NA_character_ else sha, wanted)) {
+  stop("Installed RemoteSha differs from the tarball's: ", wanted)
 }
 EOF

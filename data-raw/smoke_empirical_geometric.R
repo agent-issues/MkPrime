@@ -104,8 +104,6 @@ runArm <- function(label, prior, seed) {
   }
   kPostMean <- colMeans(res$samples[, kpCols, drop = FALSE])
   uPostMean <- kPostMean - mkd$kObs
-  uPostMed <- apply(res$samples[, kpCols, drop = FALSE], 2,
-                     function(x) median(x - mkd$kObs[match(NA, NA)]))
   # Reorder per char_idx (kpCols are kPrime_1..kPrime_n)
   kPrimeIdx <- as.integer(sub("kPrime_", "", kpCols))
   ord <- order(kPrimeIdx)

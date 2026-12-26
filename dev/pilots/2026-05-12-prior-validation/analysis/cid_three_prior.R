@@ -5,7 +5,8 @@
 # compare distributions across priors.
 
 SUMMARY_DIR <- "dev/pilots/2026-05-12-prior-validation/summary"
-EG_CID      <- "C:/Users/pjjg18/GitHub/mkprime/report-data/mkp-eg-260/cid_compare_260.rds"
+EG_CID      <- file.path(Sys.getenv("MKPRIME_DIR", "../mkprime"),
+                         "report-data/mkp-eg-260/cid_compare_260.rds")
 OUT_DIR     <- "dev/pilots/2026-05-12-prior-validation/analysis"
 
 # `pattern` is anchored on the whole filename: a bare `^mk_` also matches

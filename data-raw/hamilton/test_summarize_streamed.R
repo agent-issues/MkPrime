@@ -156,6 +156,26 @@ ok("thinned_idx aligns with thinned_trees",
    length(s$thinned_idx) == length(s$thinned_trees))
 ok("kept trees drawn from BOTH runs",
    any(s$thinned_idx <= n1) && any(s$thinned_idx > n1))
+inRun2 <- s$thinned_idx > n1
+ok("no tree comes from run 1's burn-in",
+   min(s$thinned_idx[!inRun2]) > floor(n1 * 0.25))
+ok("no tree comes from run 2's burn-in",
+   min(s$thinned_idx[inRun2]) > n1 + floor(n2 * 0.25))
+
+## Run lengths below, within and above the range where 5 * n_target bites (#624).
+thinEnv <- new.env()
+for (e in parse(script)) {
+  if (is.call(e) && identical(e[[1L]], as.name("<-")) &&
+      deparse(e[[2L]])[[1L]] %in% c(".BURNIN_FRAC", ".thin_one")) {
+    eval(e, thinEnv)
+  }
+}
+for (n in c(120L, 180L, 300L)) {
+  idx <- thinEnv$.thin_one(seq_len(n), 30L)
+  ok(sprintf("%d trees: thinned from after burn-in to the last", n),
+     min(idx) == max(floor(n * 0.25), n - 150L) + 1L && max(idx) == n &&
+       length(idx) == 30L)
+}
 ok("kPrime_ columns summarised for mkp_highk",
    length(s$kp_means) == length(varIdx))
 ok("p summarised for mkp_highk", !is.na(s$p_mean))

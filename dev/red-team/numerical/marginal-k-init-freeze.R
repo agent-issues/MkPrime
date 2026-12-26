@@ -2,7 +2,7 @@
 ## Same 12 seeds as the before run; marginal_k only (sampled_k untouched by the fix).
 ## Confirm WHOLE-CHAIN unfreeze: per-chain sd for tl/sigma/p all > 0 and means unstick
 ## from init (tl=0.1*nEdge~3.0, p=0.5, sigma=0.5). Preview rank spread.
-setwd("C:/Users/pjjg18/GitHub/worktrees/mkp/marginal-k")
+# Run from the repository root.
 suppressPackageStartupMessages({ pkgload::load_all(getwd(), quiet = TRUE); library(ape); library(TreeTools) })
 EXPSTEPS_FIXED <- 1.4; TREE_SHAPE <- 2; K_MAX_PRIOR <- 30L; N_TIP <- 16L; N_CHAR <- 100L
 .simTree <- function(nTip){tr<-ape::rtree(nTip,tip.label=paste0("t",seq_len(nTip)));tl<-stats::rgamma(1,TREE_SHAPE,TREE_SHAPE/EXPSTEPS_FIXED);g<-stats::rgamma(nrow(tr$edge),1);tr$edge.length<-tl*(g/sum(g));tr}
@@ -23,7 +23,7 @@ for (s in seeds) {
   cat(sprintf("seed %d L=%d | tl sd=%.3f mean=%.2f(tru %.2f) rk=%d | sig sd=%.3f rk=%d | p sd=%.3f mean=%.2f(tru %.2f) rk=%d\n",
       s,L,sd(tl),mean(tl),d$tl_true,sum(tl<d$tl_true),sd(rl),sum(rl<d$rls_true),sd(p),mean(p),d$p_true,sum(p<d$p_true)))
 }
-df <- do.call(rbind, rows); saveRDS(df, "C:/Users/pjjg18/AppData/Local/Temp/claude/cache002-after.rds")
+df <- do.call(rbind, rows); saveRDS(df, file.path(dirname(tempdir()), "cache002-after.rds"))
 L <- df$L[1]; frozen <- df$tl_sd<1e-3 & df$rl_sd<1e-3 & df$p_sd<1e-3
 extf <- function(r) mean(r==0L | r==L)
 cat(sprintf("\n=== AFTER FIX (marginal_k, n=%d, 12k SBC config) ===\n", nrow(df)))

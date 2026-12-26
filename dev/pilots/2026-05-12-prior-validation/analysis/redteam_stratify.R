@@ -5,10 +5,11 @@ suppressPackageStartupMessages({
   library(ggplot2)
 })
 
-out_dir <- "C:/Users/pjjg18/GitHub/mkp/dev/pilots/2026-05-12-prior-validation/analysis"
+out_dir <- "dev/pilots/2026-05-12-prior-validation/analysis"
 
 cid  <- readRDS(file.path(out_dir, "cid_nine_prior.rds"))
-meta <- read.csv("C:/Users/pjjg18/GitHub/mkprime/tree-inference/trees_meta.csv",
+meta <- read.csv(file.path(Sys.getenv("MKPRIME_DIR", "../mkprime"),
+                           "tree-inference/trees_meta.csv"),
                  stringsAsFactors = FALSE)
 meta$tree_idx <- as.integer(sub("tree_", "", meta$tree_id))
 

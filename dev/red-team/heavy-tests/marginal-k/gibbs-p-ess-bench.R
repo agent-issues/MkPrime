@@ -6,7 +6,7 @@
 # (few chars) and (ii) a HARD narrow near-boundary regime (many chars), to see
 # whether the Gibbs-p wins where it actually matters. Run after the regression
 # (no concurrent load_all).
-suppressMessages(pkgload::load_all("C:/Users/pjjg18/GitHub/worktrees/mkp/marginal-k", quiet = TRUE))
+suppressMessages(pkgload::load_all(".", quiet = TRUE))
 
 ess <- function(x) {                       # AR-spectral ESS (coda-free)
   x <- x[is.finite(x)]; n <- length(x)
@@ -65,5 +65,5 @@ for (nc in c(4L, 24L, 48L)) {
     "[nChar=%2d]  E[p]=%.3f sd=%.3f | ESS35=%.0f ESS30=%.0f ratio=%.2fx",
     nc, mean(p35), sd(p35), ess(p35), ess(p30), ess(p35) / max(ess(p30), 1e-9)))
 }
-writeLines(out, "C:/Users/pjjg18/GitHub/worktrees/mkp/marginal-k/dev/red-team/heavy-tests/marginal-k/gibbs-p-ess-bench-out.txt")
+writeLines(out, "dev/red-team/heavy-tests/marginal-k/gibbs-p-ess-bench-out.txt")
 cat(out, sep = "\n")

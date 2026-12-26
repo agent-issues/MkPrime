@@ -6,7 +6,8 @@
 #  2. p-RECHECK: re-run the 16x48 row (incl. the d_sd=3.18 FAIL cell) at 200k iters
 #     to push marginal-p-ESS >> floor; if d_sd resolves it was a low-ESS sd-MCSE
 #     artifact, if it persists it is a real mh_logit_p spread bias to investigate.
-cd /c/Users/pjjg18/GitHub/worktrees/mkp/marginal-k || exit 1
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
 # These runs (2026-06-02) predate the 2026-06-04 switch of the geometric default
 # to Model A; pin Model B so a rerun reproduces what was recorded.
 export MARGINAL_K_PRIOR_VARIANT=conditional

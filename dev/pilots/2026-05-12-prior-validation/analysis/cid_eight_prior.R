@@ -131,13 +131,16 @@ abline(v = 0, lty = 2, col = "grey40")
 abline(v = mean(diff_fk, na.rm = TRUE), col = "red", lwd = 2)
 
 # Ramp plot
-ramp_k <- c(mk_kp1 = 1, mk_kp2 = 2, mk_k9 = 9, mk_k15 = 15, mk_k24 = 24)
-plot(ramp_k[ramp_arms], ramp_means[ramp_arms],
+# kp1 and kp2 add states to each character's kObs, so they have no place on
+# an axis of fixed k: the arms are spaced evenly and named.
+ramp_x <- seq_along(ramp_arms)
+plot(ramp_x, ramp_means[ramp_arms],
      type = "b", pch = 19, col = COLS[ramp_arms],
-     xlab = "k (fixed upper bound)", ylab = "Mean CID to truth",
+     xlab = "States per character", ylab = "Mean CID to truth",
      main = sprintf("Flexibility ramp (n=%d tasks)", length(ramp_common)),
-     xlim = c(0, 26), las = 1)
-text(ramp_k[ramp_arms], ramp_means[ramp_arms],
+     xlim = range(ramp_x) + c(-0.4, 0.4), xaxt = "n", las = 1)
+axis(1, ramp_x, c("kObs+1", "kObs+2", "9", "15", "24"))
+text(ramp_x, ramp_means[ramp_arms],
      labels = sprintf("%.4f", ramp_means[ramp_arms]),
      pos = 3, cex = 0.7)
 

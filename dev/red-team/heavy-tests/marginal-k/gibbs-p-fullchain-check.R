@@ -5,7 +5,7 @@
 # opt-in flag (exercises moveTypeCodes / tuning / scalar-floor / pinned-weight
 # plumbing that the unit tests bypass). Run in background; local free-topology
 # marginal_k is slow (memory: long runs -> Hamilton), so N_ITER is modest.
-suppressMessages(pkgload::load_all("C:/Users/pjjg18/GitHub/worktrees/mkp/marginal-k", quiet = TRUE))
+suppressMessages(pkgload::load_all(".", quiet = TRUE))
 library("ape"); library("TreeTools")
 
 P_TRUE <- 0.25
@@ -81,5 +81,5 @@ out <- c(sprintf("n16_c48 free-topology, N_ITER=%d thin=%d priorVariant=%s  (p-p
          fmt("D sampled_k (ceiling ref)", D),
          sprintf("p-ESS: B/A = %.1fx (gibbs-primary vs RW) ; sampled ceiling D/A = %.1fx",
                  B["ess_p"]/max(A["ess_p"],1e-9), D["ess_p"]/max(A["ess_p"],1e-9)))
-writeLines(out, "C:/Users/pjjg18/GitHub/worktrees/mkp/marginal-k/dev/red-team/heavy-tests/marginal-k/gibbs-p-fullchain-out.txt")
+writeLines(out, "dev/red-team/heavy-tests/marginal-k/gibbs-p-fullchain-out.txt")
 cat(out, sep = "\n")
